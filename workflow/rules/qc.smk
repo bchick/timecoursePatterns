@@ -11,12 +11,17 @@ rule validate:
     failure mode these guard against is a confident wrong answer, not a crash.
     """
     input:
+        sources=r_sources(),
         samplesheet=config["input"]["samplesheet"],
         counts=config["input"]["counts"],
         **({"features": config["input"]["features"]} if REGION_MODE else {}),
     output:
         report=P("validation"),
         libsizes=P("libsizes"),
+    params:
+        tracked=settings("input.baseline_group", "input.time_unit", "input.size_factors", "filter",
+                          "transform.method", "batch_correct", "differential.method",
+                          "cluster.degpatterns.minc"),
     log:
         f"{OUT}/logs/validate.log",
     conda:
@@ -26,13 +31,18 @@ rule validate:
 
 
 rule prefilter:
-    """Build the DESeqDataSet and drop features below filter.min_mean_counts."""
+    """Store the input assay and drop features below filter.min_mean_counts."""
     input:
+        sources=r_sources(),
         samplesheet=config["input"]["samplesheet"],
         counts=config["input"]["counts"],
         validation=P("validation"),
+        size_factors=lambda wc: config["input"].get("size_factors") or [],
     output:
         dds=P("obj_dds"),
+    params:
+        tracked=settings("filter.min_mean_counts", "input.size_factors", "transform.method",
+                          "differential.method"),
     log:
         f"{OUT}/logs/prefilter.log",
     conda:
@@ -48,9 +58,12 @@ rule transform:
     on, which is why differential.min_range is expressed against it.
     """
     input:
+        sources=r_sources(),
         dds=P("obj_dds"),
     output:
         transformed=P("obj_transformed"),
+    params:
+        tracked=settings("transform", "batch_correct"),
     log:
         f"{OUT}/logs/transform.log",
     conda:
@@ -66,6 +79,7 @@ rule qc:
     visible before the clusters built on it get interpreted.
     """
     input:
+        sources=r_sources("theme", "plots"),
         dds=P("obj_dds"),
         transformed=P("obj_transformed"),
     output:
@@ -73,6 +87,8 @@ rule qc:
         figures=expand(P("pca"), fmt=config["figures"]["formats"])
                + expand(P("sample_cor"), fmt=config["figures"]["formats"])
                + expand(P("replicate_cor"), fmt=config["figures"]["formats"]),
+    params:
+        tracked=settings("figures"),
     log:
         f"{OUT}/logs/qc.log",
     conda:

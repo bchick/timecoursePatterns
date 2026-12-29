@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 650" width="1000" height="650" role="img" aria-labelledby="t d">
-<title id="t">timecourse-patterns pipeline</title>
+<title id="t">timecoursePatterns pipeline</title>
 <desc id="d">Metro map of the workflow. Over all samples: validate, prefilter, transform, QC. Per treatment arm: a DESeq2 test over time or variance ranking, two-gate selection, clustering with degPatterns or k-means, trajectory classes, figures, and in region mode BED export and annotation. Then a cross-arm comparison, an HTML report and a run manifest.</desc>
 <style>
   :root { --main:#2563eb; --km:#ea580c; --sr:#16a34a; --reg:#9333ea; --qc:#64748b;
@@ -23,7 +23,7 @@
   .card { fill: var(--card); stroke: var(--box); stroke-width: 1.5; }
 </style>
 
-<text class="title" x="30" y="42">timecourse-patterns</text>
+<text class="title" x="30" y="42">timecoursePatterns</text>
 <text class="sub" x="30" y="64">A Snakemake workflow built on DESeq2 and DEGreport</text>
 <rect class="box" x="530" y="82" width="440" height="503" rx="14"/>
 <text class="small" x="544" y="573">per treatment arm, each against the shared baseline</text>

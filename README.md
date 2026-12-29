@@ -1,14 +1,30 @@
-# timecourse-patterns
+# timecoursePatterns
+
+**R package in development** · The [timecoursePatterns R package](timecoursePatterns/README.md)
+keeps DESeq2 for counts and runs independently of Snakemake and DEGreport.
+It fits a common set of trajectory shapes across arms, measures membership
+stability and can assign new profiles to an existing fit.
+
+```bash
+pixi run --locked -e fast demo-package
+```
+
+Open `results_package/demo/trajectories.pdf` and `assignments.tsv`.
+See the [benchmark guide](benchmarks/README.md) for testing other datasets.
+In a [held-out zebrafish timecourse](benchmarks/validation/README.md),
+95.4% of projectable discovery genes kept their cluster in separate embryo pools.
+
+## Original workflow
 
 **A Snakemake workflow for finding the features that change over a
-timecourse and grouping them by the shape of their change.** 
+timecourse and grouping them by the shape of their change.**
 
 ![Trajectory classes recovered from an ATAC-seq timecourse of antiviral CD8+ T cells](docs/img/supercluster_ribbon.png)
 
 *Trajectory classes the workflow recovers from ATAC-seq of antiviral CD8+ T
 cells in mice infected with LCMV Armstrong, sampled from naive (day 0) to day
-8 post infection. Each panel is one class: the line is the class mean
-accessibility (z-score) and the bands show its spread across peaks. Data from
+8 post infection. Each panel is one class: the line shows median
+accessibility (z-score) and the bands show the 25–75 and 10–90 percentiles. Data from
 McDonald, Chick et al., Immunity 2023 ([details](#demo-data)).*
 
 ## Pipeline
@@ -30,20 +46,36 @@ McDonald, Chick et al., Immunity 2023 ([details](#demo-data)).*
 7. **Name trajectory classes** (Decreasing, Transient, Late Increasing, ...)
    from each cluster's mean profile, with an optional second stage that
    splits one broad class.
-8. **Report**: six figures per arm, a cross-arm comparison, BED files per
-   class and optional genomic annotation in region mode, an HTML report and
-   `run_manifest.json`.
+8. **Report** includes five figures per arm plus the native plot for DEGreport,
+   a cross-arm comparison, BED files per class and optional genomic annotation
+   in region mode, an HTML report and `run_manifest.json`.
 
 ## Quickstart
 
 ```bash
-git clone https://github.com/bchick/timecourse-patterns
-cd timecourse-patterns
+git clone https://github.com/bchick/timecoursePatterns
+cd timecoursePatterns
 pixi install
 pixi run demo          # about 2 minutes, writes results/report.html
 ```
 
 That runs the bundled demo, and the figure above is its actual output.
+
+### Run without DEGreport
+
+```bash
+pixi run --locked -e fast demo-fast
+```
+
+This runs the same counts, DESeq2 test and trajectory naming with fixed-k
+k-means in a separate environment. Open `results_fast/report.html`. The
+default demo keeps the original DEGreport analysis in `results/`.
+
+The fast preset fits k = 10 once with 25 random starts. It skips the
+silhouette sweep and the native DEGreport plot. It gives the same assignments
+as the k-means sweep at k = 10 with the same seed. The two clustering methods
+can give different biological labels. See [how to compare them and use the
+standalone R function](docs/fast.md).
 
 ### Demo data
 
@@ -129,7 +161,7 @@ never a silent subset.
 
 BED3 or BED6 mapping to the counts row names. Supplying it switches on region
 mode: BED export per trajectory class, and genomic annotation if you configure
-a TxDb. Without it, timecourse-patterns runs in gene mode.
+a TxDb. Without it, timecoursePatterns runs in gene mode.
 
 ## Configuration
 
@@ -160,7 +192,7 @@ results/
 ├── differential/ <arm>_results.tsv.gz  per-feature statistics and the dynamic flag
 ├── clusters/     <arm>_clusters.tsv    feature to cluster to trajectory class
 │                 <arm>_k_diagnostics.tsv, bed/, cross_arm_crosstab.tsv
-├── figures/      six panels per arm, in pdf, svg and png
+├── figures/      five panels per arm, plus the DEGreport panel when used
 ├── objects/      cached intermediates, so re-running a late rule is cheap
 ├── report.html
 └── run_manifest.json
@@ -251,6 +283,10 @@ package to an exact build for linux-64 and osx-arm64.
 ```bash
 bash tests/test_static.sh        # tier 1, seconds, no execution
 bash tests/test_endtoend.sh      # tier 2, minutes, full run on the demo
+pixi run --locked -e fast postinstall
+pixi run --locked -e fast python tests/test_fast.py
+pixi run --locked -e fast check-package
+pixi run --locked -e fast simulate-package
 Rscript tests/test_correctness.R # tier 3, recovery of known trajectory shapes
 ```
 

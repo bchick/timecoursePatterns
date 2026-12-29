@@ -29,7 +29,7 @@ group "Workflow parses"
 # Snakemake does not schedule jobs whose outputs are present and so never
 # checks their inputs: a missing input can pass here and fail on a clean CI
 # runner, which is exactly what happened once.
-DRY="$(mktemp -d "${TMPDIR:-/tmp}/timecourse-patterns-dry-XXXXXX")"
+DRY="$(mktemp -d "${TMPDIR:-/tmp}/timecoursePatterns-dry-XXXXXX")"
 trap 'rm -rf "$DRY"' EXIT
 printf "output:\n  dir: %s/demo\n" "$DRY" > "$DRY/demo_out.yaml"
 py tests/helpers/merge_config.py config/demo.yaml "$DRY/demo_out.yaml" > "$DRY/demo.yaml"
@@ -78,7 +78,8 @@ assert_ok "paths.yaml resolves identically in Python and R" \
 group "R library"
 # ---------------------------------------------------------------------------
 assert_ok "tests/test_lib.R (guardrail unit tests)" r tests/test_lib.R
-for f in workflow/scripts/*.R workflow/scripts/lib/*.R demo/*.R; do
+for f in workflow/scripts/*.R workflow/scripts/lib/*.R demo/*.R benchmarks/*.R benchmarks/lib/*.R benchmarks/validation/*.R \
+         tests/test_benchmark_integrity.R tests/test_parity.R tests/test_workflow_inputs.R; do
     [[ -e "$f" ]] || continue
     assert_ok "parses: $f" r -e "invisible(parse('$f'))"
 done
@@ -114,7 +115,7 @@ group "Prose conventions"
 # stay byte-identical to their source to be worth keeping.
 emdash=$(grep -rlP '\x{2014}' --include='*.R' --include='*.smk' --include='*.yaml' \
     --include='*.md' --include='*.sh' --include='*.toml' --include='Snakefile' \
-    config workflow tests demo docs README.md 2>/dev/null \
+    config workflow tests demo docs benchmarks timecoursePatterns README.md 2>/dev/null \
     | grep -vE 'tests/test_static.sh|docs/provenance/' || true)
 if [[ -z "$emdash" ]]; then pass "no em dashes"
 else while IFS= read -r f; do fail "em dash in $f"; done <<< "$emdash"; fi

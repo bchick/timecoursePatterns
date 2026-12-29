@@ -8,6 +8,22 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Package and fast workflow parity checks by feature ID at seed 2298.
+  Clustering diagnostics now record convergence and Lloyd retries.
+- Staged run outputs, SHA-256 completion manifests (`manifest.json`),
+  run-integrity validation, explicit pooled vs per-arm benchmark reporting
+  (with exclusions, constant rows, coverage, pilot settings and warning
+  capture) and regression tests (`tests/test_benchmark_integrity.R`).
+- The [timecoursePatterns R package](timecoursePatterns/README.md) with
+  reusable DESeq2 results, pooled clustering across arms, replicate
+  resampling, correlation silhouettes, descriptive shape labels, prediction
+  and [benchmarks](benchmarks/README.md). The original workflow remains
+  available for reproducing earlier analyses.
+- A DEGreport-free Pixi environment and demo, run with
+  `pixi run --locked -e fast demo-fast`. Set `cluster.kmeans.k_range` to
+  null with a fixed k to skip the silhouette sweep.
+- A standalone R function for clustering timepoint means, documented in
+  [the fast path guide](docs/fast.md).
 - `cluster.method: kmeans`, a k-means alternative to `degPatterns` on the same
   z-scored profiles. It clusters every feature without subsampling, at a
   fixed `cluster.kmeans.k` (default 10) or the best silhouette in
@@ -29,9 +45,27 @@ uses [semantic versioning](https://semver.org/spec/v2.0.0.html).
 - The cached clustering object is now `objects/<arm>_cluster.rds` (was
   `<arm>_degpatterns.rds`), and the assignment QC metric
   `degpatterns_seconds` is now `cluster_seconds`, with a new `k_selected`.
-- Renamed the project from `chromadyn` to `timecourse-patterns`, a name that
-  says what the workflow does rather than suggesting a new tool. The GitHub
-  repository moves with it; the old URL redirects.
+- Unified the repository and project name as `timecoursePatterns` to match
+  the R package (previously renamed from `chromadyn` to `timecourse-patterns`;
+  old GitHub URLs redirect).
+
+### Fixed
+
+- Preserve fractional measurements through workflow filtering and variance
+  ranking when transformation is disabled. Protect group-time cells during
+  batch correction and reject confounded designs.
+- Keep seeded package fits and resampling stable across samplesheet shuffles.
+  Reordering arms and replicates by ID can change previously order-dependent fits.
+- Snakemake tracks configuration values, R helpers, individual figures
+  and the report template when deciding which outputs to regenerate.
+- Preserve numeric and padded feature IDs, reject duplicate count columns
+  and map BED3 rows using the original feature order.
+- Keep every dynamic ID in the cluster table. Features excluded by
+  DEGreport or lacking variation across timepoint means are marked
+  Unassigned. With reduction enabled, `unassigned_degreport` groups
+  exclusions whose individual cause DEGreport does not report.
+- Embed QC plots in the HTML report and include external size-factor
+  checksums in the manifest.
 
 ## [0.1.0] - 2026-09-22
 

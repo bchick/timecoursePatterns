@@ -15,6 +15,7 @@ rule export_bed:
     parse time, and nothing downstream consumes an individual BED.
     """
     input:
+        sources=r_sources(),
         clusters=P("clusters"),
     output:
         dir=directory(P("bed_dir")),
@@ -30,9 +31,12 @@ rule export_bed:
 rule annotate:
     """Nearest gene and distance to TSS. Needs annotate.txdb to be set."""
     input:
+        sources=r_sources(),
         clusters=P("clusters"),
     output:
         annot=P("annot"),
+    params:
+        tracked=settings("annotate"),
     log:
         f"{OUT}/logs/annotate_{{arm}}.log",
     conda:
@@ -50,6 +54,7 @@ rule compare_arms:
     that is not there.
     """
     input:
+        sources=r_sources(),
         clusters=expand(P("clusters"), arm=ARMS),
     output:
         crosstab=P("crosstab"),
@@ -66,6 +71,13 @@ rule compare_arms:
 rule report:
     """Render the HTML report."""
     input:
+        sources=r_sources(),
+        template=os.path.join(workflow.basedir, "report", "report.Rmd"),
+        qc_plots=expand(P("pca"), fmt=config["figures"]["formats"])
+                 + expand(P("sample_cor"), fmt=config["figures"]["formats"])
+                 + expand(P("replicate_cor"), fmt=config["figures"]["formats"]),
+        panels=expand(arm_figures(), arm=ARMS),
+        differential=expand(P("differential"), arm=ARMS),
         validation=P("validation"),
         libsizes=P("libsizes"),
         crosstab=P("crosstab"),
@@ -80,6 +92,7 @@ rule report:
         html=P("report"),
     params:
         arms=ARMS,
+        tracked=settings(*config),
     log:
         f"{OUT}/logs/report.log",
     conda:
@@ -95,9 +108,14 @@ rule manifest:
     finished, so it must see all of them.
     """
     input:
+        sources=r_sources(),
+        beds=expand(P("bed_manifest"), arm=ARMS) if REGION_MODE else [],
+        annotations=expand(P("annot"), arm=ARMS) if ANNOTATE else [],
         report=P("report"),
     output:
         manifest=P("manifest"),
+    params:
+        tracked=settings(*config),
     log:
         f"{OUT}/logs/manifest.log",
     conda:

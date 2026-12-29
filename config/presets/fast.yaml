@@ -1,0 +1,8 @@
+# Overlay on a dataset config. Keep the default fit at k = 10 and omit the
+# silhouette sweep. Use a separate directory for side-by-side comparisons.
+cluster:
+  method: kmeans
+  kmeans:
+    k_range: null
+output:
+  dir: results_fast

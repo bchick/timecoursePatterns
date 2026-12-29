@@ -10,12 +10,15 @@
 rule differential:
     """Fit one model per arm: LRT over time, per-timepoint Wald contrasts, or none."""
     input:
+        sources=r_sources(),
         dds=P("obj_dds"),
         transformed=P("obj_transformed"),
     output:
         obj=P("obj_differential"),
     params:
         samples=lambda w: arm_samples(w.arm),
+        tracked=settings("differential.method", "differential.design", "differential.reduced",
+                          *(["differential.fdr"] if config["differential"]["method"] == "wald_union" else [])),
     log:
         f"{OUT}/logs/differential_{{arm}}.log",
     conda:
@@ -27,9 +30,13 @@ rule differential:
 rule select_dynamic:
     """Apply both gates: significance, and a floor on the range of timepoint means."""
     input:
+        sources=r_sources(),
         obj=P("obj_differential"),
     output:
         results=P("differential"),
+    params:
+        tracked=settings("differential.fdr", "differential.min_range",
+                          "differential.min_contrasts", "differential.top_n"),
     log:
         f"{OUT}/logs/select_dynamic_{{arm}}.log",
     conda:

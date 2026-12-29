@@ -1,0 +1,12 @@
+.git
+.pixi
+.snakemake
+results
+results_fast
+results_package
+benchmarks/local
+demo/_source_*
+tests/fixtures/tcell
+examples/tcell_motifs/work
+docs/provenance
+HANDOFF.md

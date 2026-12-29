@@ -38,76 +38,67 @@ if (!exists("snakemake")) {
     rule       = "cluster",
     wildcards  = list(arm = "WT"),
     configfile = "config/demo.yaml",
-    input      = list(dds = "obj_dds", transformed = "obj_transformed",
+    input      = list(transformed = "obj_transformed",
                       diff_obj = "obj_differential", results = "differential"),
     output     = list(obj = "obj_cluster", qc = "assignment_qc",
                       selection = "cluster_selection"))
 }
 source(file.path(snakemake@scriptdir, "lib", "common.R"))
 source(file.path(snakemake@scriptdir, "lib", "namespace_fix.R"))
+source(file.path(snakemake@scriptdir, "..", "..", "timecoursePatterns", "R", "fit.R"))
 cd_init(snakemake)
 
 method <- cfg_req("cluster.method")
-suppressPackageStartupMessages({
-  library(DESeq2)
-  if (method == "degpatterns") library(DEGreport)
-})
+if (method == "degpatterns") {
+  cd_assert(requireNamespace("DEGreport", quietly = TRUE),
+            "Use cluster.method: kmeans or install the default environment for DEGreport.")
+}
 
 arm <- snakemake@wildcards$arm
 d <- load_obj(snakemake@input$diff_obj)
-vst_all <- load_obj(snakemake@input$transformed)
-dds_all <- load_obj(snakemake@input$dds)
 res <- read_tsv_strict(snakemake@input$results, c("feature_id", "dynamic"))
 
 dynamic_ids <- res$feature_id[as.logical(res$dynamic)]
 cd_assert(length(dynamic_ids) > 0, "arm '%s': nothing to cluster.", arm)
 
 samples <- d$samples
-mat <- vst_all[dynamic_ids, samples, drop = FALSE]
-coldata <- as.data.frame(SummarizedExperiment::colData(dds_all))[samples, , drop = FALSE]
-times_num <- as.numeric(as.character(coldata$time))
-
-# --- guardrail 9.3: zero-variance rows -------------------------------------
-# degPatterns correlates every pair of features; a constant row gives NA and
-# poisons the distance matrix.
-fvar <- apply(mat, 1, stats::var, na.rm = TRUE)
-n_zero_var <- sum(!is.finite(fvar) | fvar <= 0)
-if (n_zero_var > 0) {
-  message(sprintf("[cluster] dropping %d zero-variance feature(s)", n_zero_var))
-  mat <- mat[is.finite(fvar) & fvar > 0, , drop = FALSE]
-}
-cd_assert(nrow(mat) > 0, "arm '%s': every dynamic feature had zero variance.", arm)
-
-# --- metadata, built the way degPatterns needs it --------------------------
-# Time must be a factor whose levels are in numeric order, and the sample-ID
-# column must not be present: degPatterns would treat it as a grouping
-# variable. Rownames carry the sample identity instead.
-meta <- data.frame(
-  time = factor(times_num, levels = sort(unique(times_num))),
-  replicate = factor(coldata$replicate),
-  row.names = rownames(coldata)
-)
+# The model already computed sample-aligned timepoint means. Only DEGreport
+# needs the individual replicate values. A flat mean trajectory has no shape
+# even if its replicates vary.
+meta <- d$meta
 assert_time_levels(meta$time, sprintf("arm '%s' clustering metadata", arm))
-assert_aligned(meta, mat, sprintf("arm '%s' degPatterns input", arm))
+means <- d$timepoint_means[dynamic_ids, , drop = FALSE]
+cd_assert(identical(rownames(means), dynamic_ids), "dynamic feature IDs are misaligned.")
+profiles <- zscore_rows(means)
+keep <- rowSums(profiles^2) > 0
+n_zero_var <- sum(!keep)
+profiles <- profiles[keep, , drop = FALSE]
+cd_assert(nrow(profiles) > 0, "arm '%s': every dynamic feature had zero variance.", arm)
+if (method == "degpatterns") {
+  mat <- load_obj(snakemake@input$transformed)[rownames(profiles), samples, drop = FALSE]
+  assert_aligned(meta, mat, sprintf("arm '%s' degPatterns input", arm))
+}
 
 # --- minc ------------------------------------------------------------------
 minc_cfg <- cfg_req("cluster.degpatterns.minc")
-minc <- if (identical(minc_cfg, "auto")) max(15L, round(nrow(mat) / 100)) else as.integer(minc_cfg)
+# auto is capped at the guardrail ceiling below (n / 20): its floor of 15 would
+# otherwise fail that guardrail for any arm with fewer than 300 features, and
+# "try minc: auto" would be advice that cannot work.
+minc_auto <- as.integer(min(max(15L, round(nrow(profiles) / 100)), floor(nrow(profiles) / 20)))
+minc <- if (identical(minc_cfg, "auto")) {
+  minc_auto
+} else {
+  as.integer(minc_cfg)
+}
 if (identical(minc_cfg, "auto")) {
-  message(sprintf("[cluster] minc: auto resolves to %d for %d features", minc, nrow(mat)))
+  message(sprintf("[cluster] minc: auto resolves to %d for %d features", minc, nrow(profiles)))
 }
 # Guardrail 9.8 again, now against the number actually reaching the clusterer.
-cd_assert(minc <= nrow(mat) / 20,
+cd_assert(minc <= nrow(profiles) / 20,
           paste0("arm '%s': cluster.degpatterns.minc is %d but only %d features reach ",
                  "clustering, so a cluster would need %.0f%% of them. Try minc: %d, ",
                  "or minc: auto."),
-          arm, minc, nrow(mat), 100 * minc / nrow(mat), max(15L, round(nrow(mat) / 100)))
-
-# --- profiles used for clustering, centroids and remainder assignment ------
-# The same representation degPatterns clusters on: summarize by timepoint,
-# then z-score each feature across timepoints. k-means clusters these
-# directly.
-profiles <- zscore_rows(timepoint_means(mat, times_num))
+          arm, minc, nrow(profiles), 100 * minc / nrow(profiles), minc_auto)
 
 # Clusters numbered by size, largest first, so that k-means labels do not
 # depend on the arbitrary order in which the algorithm found them.
@@ -121,22 +112,22 @@ relabel_by_size <- function(x) {
 # clusters a stratified subsample and the rest is assigned by correlation.
 # k-means scales linearly and always uses every feature.
 max_features <- cfg_req("cluster.max_features")
-if (method == "degpatterns" && nrow(mat) > max_features) {
+if (method == "degpatterns" && nrow(profiles) > max_features) {
   cd_set_seed("cluster_subsample")
   rng <- apply(profiles, 1, function(x) max(x) - min(x))
   # Stratify by effect size so a rare shape is not lost to a random draw.
   strata <- cut(rng, stats::quantile(rng, probs = seq(0, 1, 0.1)), include.lowest = TRUE)
-  per <- split(rownames(mat), strata)
-  want <- round(max_features * lengths(per) / nrow(mat))
+  per <- split(rownames(profiles), strata)
+  want <- round(max_features * lengths(per) / nrow(profiles))
   core <- unlist(Map(function(g, k) sample(g, min(k, length(g))), per, want), use.names = FALSE)
-  rest <- setdiff(rownames(mat), core)
-  minc_core <- max(15L, round(minc * length(core) / nrow(mat)))
+  rest <- setdiff(rownames(profiles), core)
+  minc_core <- max(15L, round(minc * length(core) / nrow(profiles)))
   message(sprintf(paste0("[cluster] %d features exceeds cluster.max_features (%d). Clustering a ",
                          "stratified subsample of %d (minc scaled to %d); the remaining %d will ",
                          "be assigned by correlation to cluster centroids."),
-                  nrow(mat), max_features, length(core), minc_core, length(rest)))
+                  nrow(profiles), max_features, length(core), minc_core, length(rest)))
 } else {
-  core <- rownames(mat)
+  core <- rownames(profiles)
   rest <- character(0)
   minc_core <- minc
 }
@@ -202,16 +193,16 @@ if (method == "degpatterns") {
     k_found, nrow(deg$df), as.numeric(difftime(Sys.time(), t0, units = "secs"))))
 
   # --- undo the make.names() mangling --------------------------------------
-  mangled <- make.names(rownames(mat))
+  mangled <- make.names(rownames(profiles))
   cd_assert(!anyDuplicated(mangled),
             paste0("arm '%s': make.names() maps two different feature IDs onto the same ",
                    "string, so degPatterns results cannot be mapped back unambiguously. ",
                    "First collision: %s"),
             arm, {
               dup <- duplicated(mangled) | duplicated(mangled, fromLast = TRUE)
-              paste(utils::head(rownames(mat)[dup], 2), collapse = " and ")
+              paste(utils::head(rownames(profiles)[dup], 2), collapse = " and ")
             })
-  id_key <- stats::setNames(rownames(mat), mangled)
+  id_key <- stats::setNames(rownames(profiles), mangled)
 
   assigned <- data.frame(
     feature_id = unname(id_key[as.character(deg$df$genes)]),
@@ -230,12 +221,15 @@ if (method == "degpatterns") {
   )
 } else if (method == "kmeans") {
   kc <- cfg_req("cluster.kmeans")
-  k_lo <- kc$k_range[[1]]
-  k_hi <- kc$k_range[[2]]
-  cd_assert(k_lo <= k_hi, "cluster.kmeans.k_range must be [low, high] with low <= high.")
-  # The whole range is always fitted, so the silhouette sweep is reported even
-  # when k is fixed. It is cheap next to degPatterns.
-  ks <- sort(unique(c(seq(k_lo, k_hi), kc$k)))
+  sweep_k <- !is.null(kc$k_range)
+  ks <- kc$k
+  if (sweep_k) {
+    k_lo <- kc$k_range[[1]]
+    k_hi <- kc$k_range[[2]]
+    cd_assert(k_lo <= k_hi, "cluster.kmeans.k_range must be [low, high] with low <= high.")
+    ks <- sort(unique(c(seq(k_lo, k_hi), kc$k)))
+  }
+  cd_assert(length(ks) > 0, "Provide cluster.kmeans.k when k_range is null.")
   n_distinct <- nrow(unique(round(profiles, 10)))
   cd_assert(max(ks) < n_distinct,
             paste0("arm '%s': k-means cannot make %d clusters from %d distinct profiles. ",
@@ -248,25 +242,25 @@ if (method == "degpatterns") {
                   if (is.null(kc$k)) " (chosen by silhouette)" else sprintf(" (k = %d used)", kc$k),
                   kc$nstart, seed))
   fits <- lapply(ks, function(k) {
-    # Reseeded per k, so each fit is the same whether or not the others ran.
-    set.seed(seed)
-    stats::kmeans(profiles, centers = k, nstart = kc$nstart, iter.max = kc$iter_max)
+    fit_profile_kmeans(profiles, k, seed, kc$nstart, kc$iter_max)
   })
 
-  # Silhouette on a seeded sample: it needs every pairwise distance.
-  cd_set_seed("kmeans_silhouette")
-  idx <- if (nrow(profiles) > kc$silhouette_sample) {
-    sort(sample(nrow(profiles), kc$silhouette_sample))
-  } else {
-    seq_len(nrow(profiles))
+  sil <- rep(NA_real_, length(ks))
+  if (sweep_k) {
+    # Silhouette on a seeded sample: it needs every pairwise distance.
+    cd_set_seed("kmeans_silhouette")
+    idx <- if (nrow(profiles) > kc$silhouette_sample) {
+      sort(sample(nrow(profiles), kc$silhouette_sample))
+    } else {
+      seq_len(nrow(profiles))
+    }
+    dsub <- stats::dist(profiles[idx, , drop = FALSE])
+    sil <- vapply(fits, function(f) {
+      lab <- f$cluster[idx]
+      if (length(unique(lab)) < 2L) return(NA_real_)
+      mean(cluster::silhouette(lab, dsub)[, "sil_width"])
+    }, numeric(1))
   }
-  dsub <- stats::dist(profiles[idx, , drop = FALSE])
-  sil <- vapply(fits, function(f) {
-    lab <- f$cluster[idx]
-    if (length(unique(lab)) < 2L) return(NA_real_)
-    mean(cluster::silhouette(lab, dsub)[, "sil_width"])
-  }, numeric(1))
-
   if (is.null(kc$k)) {
     cd_assert(any(is.finite(sil)),
               "arm '%s': no k in cluster.kmeans.k_range gave a usable silhouette.", arm)
@@ -280,9 +274,13 @@ if (method == "degpatterns") {
     best <- match(kc$k, ks)
   }
   fit <- fits[[best]]
+  cd_note("kmeans", fit[c("algorithm", "iter", "initial_ifault", "fallback", "converged")])
   k_found <- ks[best]
-  message(sprintf("[cluster] k-means used k = %d (mean silhouette %.3f on %d features) in %.1fs",
-                  k_found, sil[best], length(idx),
+  diagnostic <- if (sweep_k) {
+    sprintf("mean silhouette %.3f on %d features", sil[best], length(idx))
+  } else "fixed k, diagnostics disabled"
+  message(sprintf("[cluster] k-means used k = %d (%s) in %.1fs",
+                  k_found, diagnostic,
                   as.numeric(difftime(Sys.time(), t0, units = "secs"))))
 
   assigned <- data.frame(
@@ -293,7 +291,8 @@ if (method == "degpatterns") {
     stringsAsFactors = FALSE
   )
   selection <- data.frame(
-    k = ks, criterion = "mean_silhouette", value = round(sil, 4),
+    k = ks, criterion = if (sweep_k) "mean_silhouette" else "fixed_k",
+    value = round(sil, 4),
     tot_withinss = round(vapply(fits, function(f) f$tot.withinss, numeric(1)), 1),
     selected = seq_along(ks) == best,
     stringsAsFactors = FALSE
@@ -333,16 +332,32 @@ if (length(rest)) {
 # never appearing.
 sizes <- table(assigned$cluster[!is.na(assigned$cluster)])
 too_small <- names(sizes)[sizes <= minc]
-n_minc_dropped <- 0L
+# DEGreport already filtered the core before returning its assignment.
+excluded <- setdiff(core, assigned$feature_id)
+reduced <- method == "degpatterns" && isTRUE(cfg("cluster.degpatterns.reduce"))
+n_minc_dropped <- if (reduced) 0L else length(excluded)
 if (length(too_small)) {
   drop <- !is.na(assigned$cluster) & as.character(assigned$cluster) %in% too_small
-  n_minc_dropped <- sum(drop)
+  n_minc_dropped <- n_minc_dropped + sum(drop)
   assigned$cluster[drop] <- NA_integer_
   assigned$assign_method[drop] <- "unassigned_minc"
   message(sprintf(
     "[cluster] %d feature(s) in %d cluster(s) below the final minc of %d marked Unassigned",
-    n_minc_dropped, length(too_small), minc))
+    sum(drop), length(too_small), minc))
 }
+
+# Preserve one record per selected ID, including rows excluded before the final cut.
+unassigned <- function(ids, why) {
+  if (!length(ids)) return(NULL)
+  data.frame(feature_id = ids, cluster = NA_integer_, assign_method = why, assign_cor = NA_real_)
+}
+assigned <- rbind(
+  assigned,
+  unassigned(excluded, if (reduced) "unassigned_degreport" else "unassigned_minc"),
+  unassigned(setdiff(dynamic_ids, rownames(profiles)), "unassigned_zero_variance")
+)
+cd_assert(!anyDuplicated(assigned$feature_id) && setequal(assigned$feature_id, dynamic_ids),
+          "arm '%s': cluster assignments do not match selected IDs.", arm)
 
 n_final_clusters <- length(unique(assigned$cluster[!is.na(assigned$cluster)]))
 message(sprintf("[cluster] arm '%s': %d clusters, %d assigned, %d unassigned",
@@ -351,12 +366,13 @@ message(sprintf("[cluster] arm '%s': %d clusters, %d assigned, %d unassigned",
 qc <- data.frame(
   metric = c("n_dynamic_in", "n_zero_variance_dropped", "n_clustered", "n_core", "n_remainder",
              "n_assigned_by_correlation", "n_unassigned_low_cor", "n_unassigned_minc",
-             "k_selected", "n_clusters", "minc_requested", "minc_core",
+             "n_unassigned_degreport", "k_selected", "n_clusters", "minc_requested", "minc_core",
              "minc_effective", "max_features", "assign_min_cor", "seed", "cluster_seconds"),
   value = c(length(dynamic_ids), n_zero_var, nrow(assigned), length(core), length(rest),
             sum(assigned$assign_method == "correlation"),
             sum(assigned$assign_method == "unassigned_low_cor"),
-            n_minc_dropped, k_found, n_final_clusters,
+            n_minc_dropped, sum(assigned$assign_method == "unassigned_degreport"),
+            k_found, n_final_clusters,
             if (identical(minc_cfg, "auto")) NA_integer_ else as.integer(minc_cfg),
             minc_core, minc, max_features, cfg_req("cluster.assign_min_cor"), seed,
             round(elapsed, 1)),
@@ -374,6 +390,7 @@ save_obj(list(
   id_key = if (method == "degpatterns") id_key else NULL,  # make.names() -> original
   assignment = assigned,           # feature_id, cluster, assign_method, assign_cor
   selection = selection,           # how the cluster count was reached
+  feature_ids = d$feature_ids,
   profiles = profiles,             # z-scored timepoint means, ALL clustered features
   centroids = centroids,
   meta = meta,

@@ -12,14 +12,17 @@ rule cluster:
     clusterer, which is the expensive step by a wide margin.
     """
     input:
-        dds=P("obj_dds"),
-        transformed=P("obj_transformed"),
+        sources=r_sources(),
+        engine=os.path.join(workflow.basedir, "..", "timecoursePatterns", "R", "fit.R"),
+        transformed=P("obj_transformed") if config["cluster"]["method"] == "degpatterns" else [],
         diff_obj=P("obj_differential"),
         results=P("differential"),
     output:
         obj=P("obj_cluster"),
         qc=P("assignment_qc"),
         selection=P("cluster_selection"),
+    params:
+        tracked=settings("cluster"),
     log:
         f"{OUT}/logs/cluster_{{arm}}.log",
     conda:
@@ -36,6 +39,7 @@ rule superclusters:
     the cut that was not.
     """
     input:
+        sources=r_sources("classify"),
         obj=P("obj_cluster"),
         **({"features": config["input"]["features"]} if REGION_MODE else {}),
     output:
@@ -44,6 +48,8 @@ rule superclusters:
         sizes=P("supercluster_sizes"),
         kdiag=P("kdiag"),
         fit=P("obj_supercluster"),
+    params:
+        tracked=settings("superclusters", "cluster.seed"),
     log:
         f"{OUT}/logs/superclusters_{{arm}}.log",
     conda:
@@ -55,11 +61,10 @@ rule superclusters:
 rule figures:
     """Every per-arm figure.
 
-    Declares a single flag file rather than every format of every panel, so
-    that changing figures.formats does not multiply the DAG. The flag lists
-    what was written.
+    Track every panel so a missing format is regenerated.
     """
     input:
+        sources=r_sources("theme", "plots"),
         cluster_obj=P("obj_cluster"),
         fit=P("obj_supercluster"),
         results=P("differential"),
@@ -67,6 +72,10 @@ rule figures:
         dds=P("obj_dds"),
     output:
         flag=P("fig_flag"),
+        panels=arm_figures(),
+    params:
+        tracked=settings("figures", "input.time_unit", "superclusters.method",
+                          "superclusters.k", "superclusters.h", "cluster.method"),
     log:
         f"{OUT}/logs/figures_{{arm}}.log",
     conda:

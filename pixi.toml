@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# timecourse-patterns environment.
+# timecoursePatterns environment.
 #
 # pixi is the primary route: it installs Snakemake itself, so neither snakemake
 # nor conda/mamba need to be on the user's PATH already. Specs here are loose;
@@ -11,7 +11,7 @@
 # resolves a single coherent Bioconductor set around it.
 # ---------------------------------------------------------------------------
 [workspace]
-name = "timecourse-patterns"
+name = "timecoursePatterns"
 version = "0.1.0"
 description = "Snakemake workflow: dynamic features in timecourse count data, clustered and named by trajectory shape"
 authors = ["Brent Chick <bchick@salk.edu>"]
@@ -23,11 +23,43 @@ platforms = ["linux-64", "osx-arm64"]
 # in workflow/envs/postinstall.sh. Idempotent, so depending on it is cheap.
 postinstall = "bash workflow/envs/postinstall.sh"
 
-[tasks.demo]
+[tasks.install-package]
+cmd = "mkdir -p .pixi/r-library && R CMD INSTALL -l .pixi/r-library timecoursePatterns"
+depends-on = ["postinstall"]
+
+[tasks.check-package]
+cmd = "bash tests/test_package.sh"
+depends-on = ["postinstall"]
+
+[tasks.demo-package]
+cmd = "TZ=UTC R_LIBS_USER=.pixi/r-library Rscript demo/run_package.R"
+depends-on = ["install-package"]
+
+[tasks.simulate-package]
+cmd = "Rscript benchmarks/simulate.R && TZ=UTC R_LIBS_USER=.pixi/r-library Rscript demo/run_package.R results_package/simulation/input results_package/simulation 5 20 && R_LIBS_USER=.pixi/r-library Rscript benchmarks/recovery.R"
+depends-on = ["install-package"]
+
+[tasks.benchmark-package]
+cmd = "TZ=UTC R_LIBS_USER=.pixi/r-library OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript benchmarks/compare.R"
+depends-on = ["install-package"]
+
+[tasks.test-benchmark]
+cmd = "TZ=UTC R_LIBS_USER=.pixi/r-library OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript tests/test_benchmark_integrity.R"
+depends-on = ["install-package"]
+
+[tasks.test-parity]
+cmd = "TZ=UTC R_LIBS_USER=.pixi/r-library OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript tests/test_parity.R"
+depends-on = ["install-package"]
+
+[tasks.demo-fast]
+cmd = "snakemake --configfile config/demo.yaml config/presets/fast.yaml -j 4"
+depends-on = ["postinstall"]
+
+[feature.legacy.tasks.demo]
 cmd = "snakemake --configfile config/demo.yaml -j 4"
 depends-on = ["postinstall"]
 
-[tasks.test]
+[feature.legacy.tasks.test]
 cmd = "bash tests/test_static.sh && bash tests/test_endtoend.sh"
 depends-on = ["postinstall"]
 
@@ -35,7 +67,7 @@ depends-on = ["postinstall"]
 cmd = "snakemake --lint"
 
 [tasks.version]
-cmd = "Rscript -e 'cat(R.version.string, \"\\n\"); for (p in c(\"DESeq2\",\"DEGreport\",\"ComplexHeatmap\",\"GenomeInfoDbData\")) cat(p, as.character(packageVersion(p)), \"\\n\")'"
+cmd = "Rscript -e 'cat(R.version.string, \"\\n\"); for (p in c(\"DESeq2\",\"DEGreport\",\"ComplexHeatmap\",\"GenomeInfoDbData\")) if (requireNamespace(p, quietly=TRUE)) cat(p, as.character(packageVersion(p)), \"\\n\")'"
 depends-on = ["postinstall"]
 
 [dependencies]
@@ -48,7 +80,6 @@ r-base = "4.4.*"
 
 # Bioconductor core
 bioconductor-deseq2 = "*"
-bioconductor-degreport = "*"
 bioconductor-complexheatmap = "*"
 bioconductor-limma = "*"
 bioconductor-summarizedexperiment = "*"
@@ -75,3 +106,10 @@ r-lintr = "*"
 # Annotation packages (TxDb.*, org.*) are deliberately NOT here. They are large,
 # genome-specific, and only needed when annotate.txdb is set. docs/parameters.md
 # says which to add for which genome.
+
+[feature.legacy.dependencies]
+bioconductor-degreport = "*"
+
+[environments]
+default = { features = ["legacy"], solve-group = "workflow" }
+fast = { features = [], solve-group = "workflow" }

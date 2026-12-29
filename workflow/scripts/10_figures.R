@@ -5,9 +5,7 @@
 # drawn and where it goes, and nothing else, so that a figure can be redrawn
 # in an R session without running a rule.
 #
-# Writes a flag file rather than naming every format of every figure as a
-# Snakemake output, so that changing figures.formats does not multiply the
-# DAG. The flag lists what was actually written.
+# The flag lists the individual panels declared as Snakemake outputs.
 # ---------------------------------------------------------------------------
 
 if (!exists("snakemake")) {
@@ -60,8 +58,7 @@ if (!is.null(cl$deg$plot) && inherits(cl$deg$plot, "ggplot")) {
     cl$deg$plot + labs(title = sprintf("%s: degPatterns clusters", arm)),
     cd_path("fig_degpatterns", arm = arm, fmt = formats[1]),
     width = FIG_W_2COL, height = FIG_W_1COL, formats = formats, dpi = dpi))
-} else {
-  message("[figures] degPatterns returned no plot object, skipping that panel")
+
 }
 
 # --- dendrogram, with the cut drawn ----------------------------------------

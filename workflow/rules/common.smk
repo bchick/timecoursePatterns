@@ -7,6 +7,31 @@
 # ---------------------------------------------------------------------------
 
 
+def settings(*keys):
+    """Make the config values read by R visible to Snakemake's params trigger."""
+    subset = {}
+    for key in keys:
+        value = config
+        for part in key.split("."):
+            value = value[part]
+        subset[key] = value
+    return json.dumps(subset, sort_keys=True)
+
+
+def r_sources(*extra):
+    """Track sourced code as inputs alongside each rule's main script."""
+    lib = os.path.join(workflow.basedir, "scripts", "lib")
+    return [os.path.join(lib, f"{name}.R") for name in ("common", "namespace_fix", *extra)]
+
+
+def arm_figures():
+    """Only the legacy method produces a native DEGreport plot."""
+    keys = ["fig_dynamic", "fig_dendrogram", "fig_traces", "fig_ribbon", "fig_heatmap"]
+    if config["cluster"]["method"] == "degpatterns":
+        keys.append("fig_degpatterns")
+    return [P(key, fmt=fmt) for key in keys for fmt in config["figures"]["formats"]]
+
+
 def load_paths():
     """Output path templates, the same table workflow/scripts/lib/common.R reads."""
     with open(os.path.join(workflow.basedir, "paths.yaml")) as fh:
@@ -162,6 +187,7 @@ def final_targets(_):
     for key in ("clusters", "cluster_profiles", "supercluster_sizes", "kdiag"):
         targets += expand(P(key), arm=ARMS)
     targets += expand(P("fig_flag"), arm=ARMS)
+    targets += expand(arm_figures(), arm=ARMS)
     if REGION_MODE:
         targets += expand(P("bed_manifest"), arm=ARMS)
     if ANNOTATE:

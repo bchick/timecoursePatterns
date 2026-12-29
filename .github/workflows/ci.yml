@@ -43,6 +43,26 @@ jobs:
           path: results/report.html
           if-no-files-found: ignore
 
+  fast:
+    name: "R package and workflow without DEGreport"
+    runs-on: ubuntu-latest
+    needs: static
+    steps:
+      - uses: actions/checkout@v4
+      - uses: prefix-dev/setup-pixi@v0.8.1
+        with:
+          environments: fast
+          cache-key: pixi-fast-
+          cache: true
+      - run: pixi run --locked -e fast postinstall
+      - run: pixi run --locked -e fast check-package
+      - run: pixi run --locked -e fast test-benchmark
+      - run: pixi run --locked -e fast test-parity
+      - run: pixi run --locked -e fast Rscript tests/test_workflow_inputs.R
+      - run: pixi run --locked -e fast simulate-package
+      - run: pixi run --locked -e fast benchmark-package results_package/simulation 1 ward results_package/simulation/input/truth.tsv
+      - run: pixi run --locked -e fast python tests/test_fast.py
+
   correctness:
     name: "Tier 3: correctness"
     # Simulates and clusters twice over, so it runs nightly and on demand

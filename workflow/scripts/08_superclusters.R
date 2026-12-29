@@ -191,7 +191,7 @@ if (!is.null(split_cfg) && !is.null(split_cfg$target) && method != "overrides") 
 # --- coordinates, carried as real columns ----------------------------------
 features_path <- cfg("input.features")
 if (!is.null(features_path)) {
-  bed <- read_bed(features_path, feature_ids = assignment$feature_id)
+  bed <- read_bed(features_path, feature_ids = cl$feature_ids)
   m <- match(assignment$feature_id, bed$name)
   assignment$chr <- bed$chr[m]
   assignment$start <- bed$start[m]

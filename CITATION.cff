@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use timecourse-patterns, please cite it using these metadata."
-title: "timecourse-patterns: a Snakemake workflow for clustering dynamic features in timecourse count data"
+message: "If you use timecoursePatterns, please cite it using these metadata."
+title: "timecoursePatterns: a Snakemake workflow for clustering dynamic features in timecourse count data"
 abstract: >-
   A Snakemake workflow that takes a counts matrix and a samplesheet from a
   timecourse experiment, selects the features that change over time with
@@ -15,7 +15,7 @@ authors:
     family-names: Chick
     affiliation: "Salk Institute for Biological Studies"
     email: bchick@salk.edu
-repository-code: "https://github.com/bchick/timecourse-patterns"
+repository-code: "https://github.com/bchick/timecoursePatterns"
 license: MIT
 version: 0.1.0
 date-released: "2026-09-22"
@@ -44,4 +44,4 @@ references:
     doi: 10.1016/j.immuni.2023.05.005
     notes: >-
       Source of the bundled demo data (GEO GSE228171). Cite this, not
-      timecourse-patterns, when using that data itself.
+      timecoursePatterns, when using that data itself.

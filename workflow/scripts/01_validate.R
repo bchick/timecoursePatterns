@@ -47,7 +47,7 @@ only_cts <- setdiff(colnames(cts), ss$sample)
 if (length(only_ss) || length(only_cts)) {
   fail("sample_match",
        paste0("samplesheet and counts columns disagree. In samplesheet only: %s. ",
-              "In counts only: %s. Sample IDs must match exactly; timecourse-patterns will not ",
+              "In counts only: %s. Sample IDs must match exactly; timecoursePatterns will not ",
               "guess a mapping or quietly analyse a subset."),
        if (length(only_ss)) paste(only_ss, collapse = ", ") else "(none)",
        if (length(only_cts)) paste(only_cts, collapse = ", ") else "(none)")
@@ -147,20 +147,22 @@ for (arm in arms) {
 }
 
 # --- counts sanity ----------------------------------------------------------
-if (anyNA(cts)) {
-  fail("counts_na", "counts contain %d NA value(s). timecourse-patterns will not impute them.",
-       sum(is.na(cts)))
+if (!is.numeric(cts) || any(!is.finite(cts))) {
+  fail("counts_na", "Supply finite numeric measurements without missing values.")
 } else {
-  pass("counts_na", "no NA values in counts")
+  pass("counts_na", "all measurements are finite")
 }
-if (cfg("transform.method") != "none") {
-  nonint <- sum(abs(cts - round(cts)) > 1e-9)
-  if (nonint > 0L) {
-    fail("counts_integer",
-         paste0("%d count value(s) are not whole numbers, but transform.method is '%s', ",
-                "which expects raw counts. Set transform.method: none if this matrix is ",
-                "already normalized."),
-         nonint, cfg("transform.method"))
+if (cfg_req("transform.method") == "none") {
+  if (cfg_req("differential.method") != "none") {
+    fail("differential", "transform.method: none requires differential.method: none.")
+  }
+  if (!is.null(cfg("input.size_factors"))) {
+    fail("size_factors", "Remove input.size_factors for already transformed measurements.")
+  }
+} else if (is.numeric(cts) && all(is.finite(cts))) {
+  if (any(cts != floor(cts) | cts > .Machine$integer.max)) {
+    fail("counts_integer", paste0("DESeq2 needs integer counts. For normalized values set ",
+                                 "transform.method and differential.method to none."))
   } else {
     pass("counts_integer", "counts are whole numbers, as %s requires", cfg("transform.method"))
   }
@@ -181,7 +183,9 @@ if (anyDuplicated(rownames(cts))) {
 # minc = 50 is meaningless on 2,000 features. The check is against the feature
 # count that will actually reach clustering, approximated here by the count
 # surviving the prefilter, since select_dynamic has not run yet.
-n_after_prefilter <- sum(rowMeans(cts) >= cfg("filter.min_mean_counts"))
+n_after_prefilter <- if (is.numeric(cts)) {
+  sum(rowMeans(cts) >= cfg("filter.min_mean_counts"), na.rm = TRUE)
+} else 0L
 minc <- cfg("cluster.degpatterns.minc")
 if (identical(minc, "auto")) {
   pass("minc", "minc: auto resolves to %d for %d prefiltered features",
@@ -189,7 +193,7 @@ if (identical(minc, "auto")) {
 } else {
   minc <- as.integer(minc)
   ceiling_minc <- n_after_prefilter / 20
-  if (minc > ceiling_minc) {
+  if (n_after_prefilter > 0L && minc > ceiling_minc) {
     fail("minc",
          paste0("cluster.degpatterns.minc is %d but only about %d features survive the ",
                 "prefilter, so a cluster would need %.0f%% of the data to be kept. Try ",
@@ -238,37 +242,11 @@ if (is.null(features)) {
 # --- batch column, only if it will be used ----------------------------------
 if (cfg("batch_correct.method") != "none") {
   bcol <- cfg_req("batch_correct.column")
-  if (!bcol %in% colnames(ss)) {
-    fail("batch", "batch_correct.method is '%s' but the samplesheet has no '%s' column.",
-         cfg("batch_correct.method"), bcol)
-  } else if (length(unique(ss[[bcol]])) < 2L) {
-    fail("batch", "batch column '%s' has a single value, so there is nothing to correct.", bcol)
-  } else {
-    # A batch that cannot be separated from time must not be "corrected": the
-    # correction would delete the trajectory instead of the artefact. The
-    # general test is whether ~ batch + time is full rank, which is exactly
-    # what limma and DESeq2 would choke on. Counting timepoints per batch is
-    # not enough: a batch spanning t=0,3,5 against another holding only t=8 is
-    # still perfectly confounded, because that one indicator column equals the
-    # t=8 indicator.
-    mm <- stats::model.matrix(~ b + t,
-                              data = data.frame(b = factor(ss[[bcol]]),
-                                                t = factor(ss$time, levels = times)))
-    if (qr(mm)$rank < ncol(mm)) {
-      fail("batch",
-           paste0("batch column '%s' is confounded with time: the model matrix for ",
-                  "~ batch + time is rank %d with %d columns, so the two cannot be ",
-                  "separated. Correcting this batch would remove the trajectory along ",
-                  "with it. Batch levels per timepoint: %s"),
-           bcol, qr(mm)$rank, ncol(mm),
-           paste(vapply(split(as.character(ss[[bcol]]), ss$time),
-                        function(x) paste0(unique(x), collapse = "+"), character(1)),
-                 collapse = ", "))
-    } else {
-      pass("batch", "batch column '%s' has %d levels and ~ batch + time is full rank",
-           bcol, length(unique(ss[[bcol]])))
-    }
-  }
+  tryCatch({
+    model <- batch_design(ss, bcol)
+    pass("batch", "batch column '%s' has %d levels and is separable from group-time cells",
+         bcol, nlevels(model$batch))
+  }, error = function(e) fail("batch", "%s", conditionMessage(e)))
 } else {
   pass("batch", "batch correction off")
 }
@@ -282,8 +260,8 @@ libsizes <- data.frame(
   group = ss$group[match(colnames(cts), ss$sample)],
   time = ss$time[match(colnames(cts), ss$sample)],
   replicate = ss$replicate[match(colnames(cts), ss$sample)],
-  total_counts = colSums(cts),
-  detected_features = colSums(cts > 0),
+  total_counts = if (is.numeric(cts)) colSums(cts) else NA_real_,
+  detected_features = if (is.numeric(cts)) colSums(cts > 0) else NA_integer_,
   stringsAsFactors = FALSE
 )
 write_tsv_atomic(libsizes, snakemake@output$libsizes)

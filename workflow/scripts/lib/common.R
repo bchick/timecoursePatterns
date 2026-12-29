@@ -1,7 +1,7 @@
 # ---------------------------------------------------------------------------
 # common.R: config access, path resolution, IO, assertions and provenance.
 #
-# Sourced first by every timecourse-patterns script. Everything a script needs to talk to
+# Sourced first by every timecoursePatterns script. Everything a script needs to talk to
 # the outside world lives here, so that the scripts themselves contain method
 # and nothing else.
 #
@@ -220,12 +220,15 @@ read_counts <- function(path) {
   cd_assert(file.exists(path), "counts file not found: %s", path)
   ext <- tolower(tools::file_ext(path))
 
-  obj <- switch(
-    ext,
-    rds = readRDS(path),
-    csv = utils::read.csv(path, row.names = 1, check.names = FALSE),
-    utils::read.delim(path, row.names = 1, check.names = FALSE)   # tsv, txt, anything else
-  )
+  obj <- if (ext == "rds") {
+    readRDS(path)
+  } else {
+    reader <- if (ext == "csv") utils::read.csv else utils::read.delim
+    # Type inference strips leading zeros even from the row name column.
+    n <- ncol(reader(path, row.names = 1, check.names = FALSE, nrows = 1))
+    reader(path, row.names = 1, check.names = FALSE,
+           colClasses = c("character", rep(NA_character_, n)))
+  }
 
   if (inherits(obj, c("SummarizedExperiment", "DESeqDataSet", "RangedSummarizedExperiment"))) {
     cd_assert(requireNamespace("SummarizedExperiment", quietly = TRUE),
@@ -245,6 +248,8 @@ read_counts <- function(path) {
   mat <- as.matrix(obj)
   cd_assert(!is.null(rownames(mat)), "counts matrix %s has no rownames (feature IDs).", path)
   cd_assert(!is.null(colnames(mat)), "counts matrix %s has no colnames (sample IDs).", path)
+  cd_assert(!anyDuplicated(colnames(mat)), "duplicated sample IDs in counts: %s",
+            paste(unique(colnames(mat)[duplicated(colnames(mat))]), collapse = ", "))
   mat
 }
 
@@ -252,7 +257,9 @@ read_counts <- function(path) {
 #' properly in 01_validate.R; this only guarantees the shape.
 read_samplesheet <- function(path) {
   cd_assert(file.exists(path), "samplesheet not found: %s", path)
-  ss <- utils::read.delim(path, stringsAsFactors = FALSE, check.names = FALSE)
+  ss <- utils::read.delim(path, stringsAsFactors = FALSE, check.names = FALSE,
+                          colClasses = c(sample = "character", group = "character",
+                                         replicate = "character"))
   assert_cols(ss, c("sample", "group", "time", "replicate"), "samplesheet")
   ss$sample <- as.character(ss$sample)
   ss$group <- as.character(ss$group)
@@ -270,7 +277,7 @@ read_samplesheet <- function(path) {
 #' BED3 row order does. Returns a data.frame with chr/start/end/name.
 read_bed <- function(path, feature_ids = NULL) {
   cd_assert(file.exists(path), "features BED not found: %s", path)
-  bed <- utils::read.delim(path, header = FALSE, stringsAsFactors = FALSE, comment.char = "#")
+  bed <- utils::read.delim(path, header = FALSE, colClasses = "character", comment.char = "#")
   cd_assert(ncol(bed) >= 3L, "features BED %s has %d columns, need at least 3.", path, ncol(bed))
   out <- data.frame(chr = as.character(bed[[1]]),
                     start = as.numeric(bed[[2]]),
@@ -278,6 +285,7 @@ read_bed <- function(path, feature_ids = NULL) {
                     stringsAsFactors = FALSE)
   if (ncol(bed) >= 4L) {
     out$name <- as.character(bed[[4]])
+    cd_assert(!anyDuplicated(out$name), "duplicate feature IDs in BED %s", path)
   } else {
     cd_assert(!is.null(feature_ids),
               paste0("features BED %s is BED3, so rows map to features by order, ",
@@ -294,7 +302,8 @@ read_bed <- function(path, feature_ids = NULL) {
 
 read_tsv_strict <- function(path, cols = NULL, what = basename(path)) {
   cd_assert(file.exists(path), "file not found: %s", path)
-  df <- utils::read.delim(path, stringsAsFactors = FALSE, check.names = FALSE)
+  df <- utils::read.delim(path, stringsAsFactors = FALSE, check.names = FALSE,
+                          colClasses = c(feature_id = "character"))
   if (!is.null(cols)) assert_cols(df, cols, what)
   df
 }
@@ -353,7 +362,7 @@ cd_init <- function(snakemake) {
   if (length(logfile) && nzchar(logfile)) {
     cd_mkdir(dirname(logfile))
     .CD$logfile <- logfile
-    cat(sprintf("# timecourse-patterns %s, started %s\n", .CD$rule, format(Sys.time())),
+    cat(sprintf("# timecoursePatterns %s, started %s\n", .CD$rule, format(Sys.time())),
         file = logfile, append = FALSE)
     globalCallingHandlers(
       message = function(m) {
@@ -370,7 +379,7 @@ cd_init <- function(snakemake) {
   cd_assert(file.exists(paths_file), "workflow/paths.yaml not found at %s", paths_file)
   .CD$paths <- yaml::read_yaml(paths_file)
 
-  message(sprintf("[timecourse-patterns] %s%s starting",
+  message(sprintf("[timecoursePatterns] %s%s starting",
                   .CD$rule,
                   if (!is.null(.CD$wildcards$arm)) paste0(" (", .CD$wildcards$arm, ")") else ""))
   invisible(TRUE)
@@ -394,11 +403,28 @@ cd_finish <- function() {
     r_version = R.version.string
   )
   writeLines(jsonlite::toJSON(payload, auto_unbox = TRUE, null = "null", pretty = TRUE), frag)
-  message(sprintf("[timecourse-patterns] %s done in %.1fs", .CD$rule, payload$elapsed_sec))
+  message(sprintf("[timecoursePatterns] %s done in %.1fs", .CD$rule, payload$elapsed_sec))
   invisible(frag)
 }
 
 # --- small shared helpers ---------------------------------------------------
+
+# Protect each observed group-time cell, including a single shared baseline.
+# Use the same design for the validation report and for limma.
+batch_design <- function(samples, column) {
+  assert_cols(samples, c("group", "time", column), "batch design")
+  batch <- factor(samples[[column]])
+  cd_assert(!anyNA(batch) && all(nzchar(trimws(levels(batch)))) && nlevels(batch) >= 2L,
+            "Batch column '%s' needs complete labels and at least two levels.", column)
+  cell <- interaction(samples$group, samples$time, drop = TRUE)
+  cd_assert(!anyNA(cell), "Batch correction needs complete group and time labels.")
+  design <- stats::model.matrix(~ 0 + cell)
+  joint <- cbind(design, stats::model.matrix(~ batch)[, -1L, drop = FALSE])
+  cd_assert(qr(joint)$rank == ncol(joint),
+            "Batch column '%s' is confounded with group and time. Cannot adjust batch.",
+            column)
+  list(batch = batch, design = design)
+}
 
 #' Per-timepoint means of a matrix, columns ordered by increasing numeric time.
 #' Used by the range gate, the k-means sub-split and the heatmaps, so it is
@@ -408,6 +434,7 @@ timepoint_means <- function(mat, times) {
             "timepoint_means(): %d columns but %d time values.", ncol(mat), length(times))
   idx <- split(seq_along(times), factor(times, levels = sort(unique(as.numeric(times)))))
   out <- vapply(idx, function(i) rowMeans(mat[, i, drop = FALSE]), numeric(nrow(mat)))
+  if (nrow(mat) == 1L) out <- rbind(out)
   rownames(out) <- rownames(mat)
   out
 }

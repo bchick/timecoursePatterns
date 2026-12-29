@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# timecourse-patterns configuration. Every threshold in the pipeline appears here.
+# timecoursePatterns configuration. Every threshold in the pipeline appears here.
 #
 # No script may contain a bare numeric threshold; tests/test_static.sh enforces
 # that. If you find yourself wanting to tweak a number in an R file, the number
@@ -14,8 +14,8 @@ input:
   samplesheet: config/samplesheet.tsv
 
   # .tsv, .csv, .rds matrix, or a serialized SummarizedExperiment. Rows are
-  # features, columns are samples. Raw integer counts unless transform.method
-  # is `none`.
+  # features, columns are samples. For normalized measurements set both
+  # transform.method and differential.method to none and omit size factors.
   counts: data/counts.tsv
 
   # BED3 or BED6 of feature coordinates. Supplying it switches on region mode
@@ -34,11 +34,20 @@ input:
   # is numeric and is interpreted exactly as written.
   time_unit: min
 
+  # Optional TSV with columns `sample` and `size_factor`, one row per library.
+  # When set, these replace DESeq2's median-of-ratios factors in the transform
+  # and in every per-arm model. Use it when the features cannot supply a
+  # normalization reference themselves: CUT&RUN with a genuine global shift,
+  # for example, normalized to a spike-in or an invariant region set. null
+  # means DESeq2 estimates them from the counts, as before.
+  size_factors: null
+
 output:
   dir: results
 
 filter:
-  # rowMeans of RAW counts, applied before any transform. Drops features too
+  # Mean of the supplied values, applied before any transform. Adjust for
+  # normalized inputs. For raw counts this drops features too
   # sparse for the assay to have measured, which otherwise dominate the
   # dispersion fit and waste clustering capacity on noise.
   min_mean_counts: 10
@@ -59,8 +68,8 @@ transform:
 
 batch_correct:
   # none | limma. limma::removeBatchEffect on the transformed matrix, before
-  # clustering only. Off by default: it silently makes the transform
-  # design-aware, so turn it on deliberately and say so in your methods.
+  # range filtering and clustering. Protect observed group-time cells.
+  # Off by default because this makes the transform design-aware.
   method: none
   column: batch
 
@@ -147,14 +156,14 @@ cluster:
     # the argument and never uses it, and .reduce() does not accept it at all.
     # Verified identical in DEGreport 1.36.0 and 1.42.0. Setting it changes
     # nothing, and the original analyses that set it were unaffected by it.
-    # timecourse-patterns warns at runtime if you set it away from this default.
+    # timecoursePatterns warns at runtime if you set it away from this default.
     #
     # To actually control cluster count, use n_clusters below.
     cutoff: 0.5
 
     # Number of clusters to cut the tree into. null lets DEGreport cut at the
     # diana divisive coefficient, which is what the source analyses did and is
-    # therefore the default. Requires DEGreport >= 1.40; timecourse-patterns fails with a
+    # therefore the default. Requires DEGreport >= 1.40; timecoursePatterns fails with a
     # clear message if you set it on an older version.
     n_clusters: null
 
@@ -169,7 +178,7 @@ cluster:
 
     # degPatterns >= 1.40 skips building the display dendrogram by default.
     # Set false only if you want deg$hr populated for your own plotting;
-    # timecourse-patterns draws its own dendrogram from cluster profiles regardless.
+    # timecoursePatterns draws its own dendrogram from cluster profiles regardless.
     skip_dendrogram: true
 
     # degPatterns z-scores internally. Leave true and do not pre-scale the
@@ -187,8 +196,8 @@ cluster:
     # by the highest mean silhouette width in k_range instead, which tends to
     # pick too few clusters for that design.
     k: 10
-    # Every k in this range is fitted either way, and its silhouette written
-    # to clusters/{arm}_cluster_selection.tsv, so the choice can be checked.
+    # Fit this range and report silhouette diagnostics. With a fixed k, set
+    # k_range to null to fit only that k and skip pairwise distances.
     k_range: [2, 15]
     # Random starts per k. k-means finds a local optimum; more starts make the
     # result depend less on the seed.
@@ -282,4 +291,4 @@ figures:
   dpi: 288
 
 report:
-  title: "timecourse-patterns results"
+  title: "timecoursePatterns results"

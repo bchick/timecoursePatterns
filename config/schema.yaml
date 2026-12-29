@@ -1,6 +1,6 @@
 $schema: "https://json-schema.org/draft/2020-12/schema"
 description: >
-  timecourse-patterns configuration schema. Wired to Snakemake's validate() so a typo
+  timecoursePatterns configuration schema. Wired to Snakemake's validate() so a typo
   fails at parse time rather than three rules in. Every key in
   config/config.yaml appears here; tests/test_static.sh asserts that in both
   directions, so documentation cannot drift from validation.
@@ -29,6 +29,7 @@ properties:
       features: {$ref: "#/definitions/nullableString"}
       baseline_group: {type: string, minLength: 1}
       time_unit: {type: string, minLength: 1}
+      size_factors: {$ref: "#/definitions/nullableString"}
 
   output:
     type: object
@@ -107,10 +108,13 @@ properties:
         type: object
         additionalProperties: false
         required: [k, k_range, nstart, iter_max, silhouette_sample]
+        anyOf:
+          - properties: {k: {type: integer}}
+          - properties: {k_range: {type: array}}
         properties:
-          k: {$ref: "#/definitions/nullableInteger"}
+          k: {type: [integer, "null"], minimum: 2}
           k_range:
-            type: array
+            type: [array, "null"]
             items: {type: integer, minimum: 2}
             minItems: 2
             maxItems: 2

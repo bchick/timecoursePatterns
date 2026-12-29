@@ -57,6 +57,35 @@ cat("== guardrail 9.5 map coverage ==\n")
 chk("full map passes", assert_map_covers(list(`1`="A",`2`="B"), c(1,2,1)), FALSE)
 chk("missing cluster caught", assert_map_covers(list(`1`="A"), c(1,2,3)))
 
+cat("== identifier preservation ==\n")
+fixture <- tempfile(fileext = ".tsv")
+writeLines(c("feature_id\t01\t02", "002\t2\t4", "001\t3\t1"), fixture)
+chk("padded IDs survive input and result readers", {
+  counts <- read_counts(fixture)
+  ids <- read_tsv_strict(fixture)$feature_id
+  stopifnot(identical(ids, c("002", "001")), identical(rownames(counts), ids),
+            identical(colnames(counts), c("01", "02")), counts[ids[1], "01"] == 2)
+}, FALSE)
+writeLines(c("feature_id\t01\t01", "002\t2\t4"), fixture)
+chk("duplicate count columns rejected", read_counts(fixture))
+writeLines(c("sample\tgroup\ttime\treplicate", "001\t01\t0\t02"), fixture)
+chk("padded sample IDs retained", {
+  ss <- read_samplesheet(fixture)
+  stopifnot(ss$sample == "001", ss$group == "01", ss$replicate == "02")
+}, FALSE)
+unlink(fixture)
+
+cat("== standalone clustering ==\n")
+source("workflow/scripts/lib/trajectories.R")
+means <- rbind(a=c(1,2,4), b=c(12,13,16), c=c(8,4,1), d=c(8,3,1))
+chk("deterministic, scale-independent clustering", {
+  fit <- fit_trajectories(means, k=2, seed=42)
+  again <- fit_trajectories(3 * means + 7, k=2, seed=42)
+  stopifnot(identical(fit$cluster, again$cluster), identical(names(fit$cluster), rownames(means)),
+            fit$cluster[1] == fit$cluster[2], fit$cluster[1] != fit$cluster[3])
+}, FALSE)
+chk("flat profiles rejected", fit_trajectories(rbind(means, e=c(1,1,1)), 2, 42))
+
 cat("== helpers ==\n")
 mm <- matrix(c(1,2, 3,4, 10,20, 30,40), nrow=2,
              dimnames=list(c("f1","f2"), c("a","b","c","d")))

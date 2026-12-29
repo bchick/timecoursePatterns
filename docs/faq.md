@@ -2,16 +2,20 @@
 
 **Does it work on RNA-seq?**
 
-Yes. timecourse-patterns is assay-agnostic; it starts at a counts matrix and does not
+Yes. timecoursePatterns is assay-agnostic; it starts at a counts matrix and does not
 care what the rows are. Leave `input.features` null for gene mode, and the
 region-only rules are skipped. Genes are usually fewer than peaks, so use
 `minc: auto`.
 
 **Can I use already-normalized data?**
 
-Set `transform.method: none`. The differential step is then limited to
-`method: none` as well, since DESeq2 needs raw counts. Remember `min_range` is
-expressed on whatever scale you supply.
+Set both `transform.method` and `differential.method` to `none` and leave
+`input.size_factors` null. The workflow keeps the supplied precision,
+including fractional and negative values, and ranks features by the variance
+of timepoint means. Set `filter.min_mean_counts` and `differential.min_range`
+for this scale. The mean filter still applies, so centered data with negative
+row means can be excluded. To cluster all rows directly, use the R package's
+`cluster_trajectories()` on the transformed matrix.
 
 **Do I need the same timepoints in every arm?**
 
@@ -43,7 +47,7 @@ shapes; see [troubleshooting.md](troubleshooting.md).
 **Can I reproduce an old hand-made cluster assignment?**
 
 Yes, with `superclusters.method: overrides` and a `{cluster_id: name}` map.
-timecourse-patterns fails if the map misses any cluster, naming the ones it missed.
+timecoursePatterns fails if the map misses any cluster, naming the ones it missed.
 
 One caveat that matters: cluster IDs are meaningful only within a single run
 over a single feature set. A map from one run cannot be applied to another
@@ -63,7 +67,7 @@ pixi.
 
 **Why is `cutoff` in the config if it does nothing?**
 
-So configs written against the original notebooks still parse. timecourse-patterns warns
+So configs written against the original notebooks still parse. timecoursePatterns warns
 if you set it. See [method.md](method.md#notes-on-degreport).
 
 **Can I add my own trajectory vocabulary?**

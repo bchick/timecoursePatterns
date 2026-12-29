@@ -44,4 +44,4 @@ superclusters:
     cross: -0.5                 # see config/demo.yaml for why this grid needs it
 
 report:
-  title: "timecourse-patterns: CD8+ T cell ATAC timecourse (WT)"
+  title: "timecoursePatterns: CD8+ T cell ATAC timecourse (WT)"

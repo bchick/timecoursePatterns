@@ -29,7 +29,8 @@ sha256 <- function(path) {
 inputs <- Filter(Negate(is.null), list(
   samplesheet = cfg("input.samplesheet"),
   counts = cfg("input.counts"),
-  features = cfg("input.features")
+  features = cfg("input.features"),
+  size_factors = cfg("input.size_factors")
 ))
 input_info <- lapply(names(inputs), function(k) {
   p <- inputs[[k]]
@@ -58,7 +59,7 @@ if (dir.exists(frag_dir)) {
 seeds <- Filter(length, lapply(frags, function(x) x$seeds))
 
 manifest <- list(
-  tool = list(name = "timecourse-patterns", version = "0.1.0"),
+  tool = list(name = "timecoursePatterns", version = "0.1.0"),
   generated = format(Sys.time(), "%Y-%m-%dT%H:%M:%S%z"),
   config = snakemake@config,
   inputs = input_info,

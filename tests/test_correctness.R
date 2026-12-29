@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # ---------------------------------------------------------------------------
-# Tier 3: does timecourse-patterns recover trajectory classes it has never seen?
+# Tier 3: does timecoursePatterns recover trajectory classes it has never seen?
 #
 #   Rscript tests/test_correctness.R
 #   CLUSTER_METHOD=kmeans Rscript tests/test_correctness.R
@@ -30,96 +30,13 @@ REPO <- normalizePath(file.path(dirname(sub("^--file=", "", grep("^--file=",
 if (is.na(REPO) || !dir.exists(file.path(REPO, "workflow"))) REPO <- normalizePath(".")
 setwd(REPO)
 
-# --- simulation parameters -------------------------------------------------
-SIM <- list(
-  seed = 20260922L,
-  times = c(0, 30, 60, 120, 240),
-  n_reps = 3L,
-  # Flat features must DOMINATE, as they do in real data. An earlier version
-  # used 2,000 dynamic against 1,200 flat, and the false positive rate came
-  # out at 25% rather than the 1% that padj < 0.01 implies. That was the
-  # simulation's fault, not the pipeline's: DESeq2 estimates size factors by
-  # median of ratios, which assumes most features are unchanged. With half of
-  # them moving coherently with time, the size factors absorb part of the
-  # time signal and the genuinely flat features come out looking
-  # anti-correlated with it. At 300 per shape against 4,000 flat the median
-  # is governed by flat features again.
-  n_per_shape = 300L,
-  n_flat = 4000L,
-  amplitude = 1.6,        # log2 units of excursion; the signal-to-noise knob
-  arm_b_scale = 0.6,      # second arm shows the same shapes, attenuated
-  base_log2_mean = c(5, 10),
-  disp_asymptote = 0.02,  # DESeq2-like dispersion trend: a + b / mu
-  disp_extra = 3
-)
-
-# Five shapes the method is supposed to be able to name, plus flat. Each is a
-# relative profile over SIM$times; the labeller never sees these.
-#
-# The tails matter more than the peaks. An earlier version gave Transient and
-# Transient Increasing profiles correlating at about 0.95, differing only in
-# where they ended; degPatterns clusters on correlation, so it merged them,
-# and the test failed for a reason that had nothing to do with the pipeline.
-# These correlate at about 0.54 and separate cleanly. Three of the five sit
-# in the Increasing class, which is what makes the default split.k of 3 the
-# right number rather than an over-split.
-SHAPES <- list(
-  Decreasing             = c( 1.2,  0.4, -0.1, -0.6, -0.9),  # peaks at t0
-  Transient              = c(-0.4,  1.6,  0.3, -0.6, -0.9),  # spikes, ends below its mean
-  `Transient Increasing` = c(-1.4,  1.3,  0.8,  0.5,  0.4),  # spikes, ends above but well down
-  `Sustained Increasing` = c(-1.3, -0.2,  0.5,  1.0,  1.0),  # rises and holds
-  `Late Increasing`      = c(-0.6, -0.8, -0.7,  0.5,  1.6)   # flat, then rises late
-)
+source("tests/helpers/simulate.R")
 
 P <- 0L; F <- 0L
 ok <- function(msg) { cat(sprintf("  PASS %s\n", msg)); P <<- P + 1L }
 no <- function(msg) { cat(sprintf("  FAIL %s\n", msg)); F <<- F + 1L }
 chk <- function(cond, msg) if (isTRUE(cond)) ok(msg) else no(msg)
 grp <- function(msg) cat(sprintf("\n%s\n", msg))
-
-# --- simulate ---------------------------------------------------------------
-simulate <- function(dir) {
-  set.seed(SIM$seed)
-  times <- SIM$times
-  shape_names <- c(names(SHAPES), "Flat")
-  truth <- rep(shape_names, c(rep(SIM$n_per_shape, length(SHAPES)), SIM$n_flat))
-  n <- length(truth)
-  ids <- sprintf("feat_%05d", seq_len(n))
-
-  base_mu <- 2^runif(n, SIM$base_log2_mean[1], SIM$base_log2_mean[2])
-
-  # One library per (arm, time, replicate); the t = 0 libraries are shared,
-  # so they appear once and are joined to both arms by the sentinel group.
-  meta <- rbind(
-    data.frame(group = "shared", time = 0, replicate = paste0("r", seq_len(SIM$n_reps))),
-    do.call(rbind, lapply(c("A", "B"), function(a) {
-      do.call(rbind, lapply(times[-1], function(t) {
-        data.frame(group = a, time = t, replicate = paste0("r", seq_len(SIM$n_reps)))
-      }))
-    }))
-  )
-  meta$sample <- sprintf("%s_t%03d_%s", meta$group, meta$time, meta$replicate)
-  meta <- meta[, c("sample", "group", "time", "replicate")]
-
-  counts <- matrix(0L, nrow = n, ncol = nrow(meta), dimnames = list(ids, meta$sample))
-  for (j in seq_len(nrow(meta))) {
-    ti <- match(meta$time[j], times)
-    scale <- if (meta$group[j] == "B") SIM$arm_b_scale else 1
-    prof <- vapply(truth, function(s) {
-      if (s == "Flat") 0 else SHAPES[[s]][ti]
-    }, numeric(1))
-    mu <- base_mu * 2^(SIM$amplitude * scale * prof)
-    disp <- SIM$disp_asymptote + SIM$disp_extra / mu
-    counts[, j] <- rnbinom(n, mu = mu, size = 1 / disp)
-  }
-
-  dir.create(dir, recursive = TRUE, showWarnings = FALSE)
-  write.table(data.frame(feature_id = ids, counts, check.names = FALSE),
-              file.path(dir, "counts.tsv"), sep = "\t", quote = FALSE, row.names = FALSE)
-  write.table(meta, file.path(dir, "samplesheet.tsv"),
-              sep = "\t", quote = FALSE, row.names = FALSE)
-  list(truth = setNames(truth, ids), meta = meta)
-}
 
 # Adjusted Rand index. mclust has one, but computing it here keeps the tier's
 # only dependency the pipeline itself.
@@ -138,7 +55,7 @@ adj_rand <- function(a, b) {
 # the session ends, and quit() does not run on.exit handlers, so a sandbox
 # placed there is gone before anyone can look at it. Cleanup is explicit,
 # in finish() below.
-sandbox <- file.path(dirname(tempdir()), sprintf("timecourse-patterns-tier3-%d", Sys.getpid()))
+sandbox <- file.path(dirname(tempdir()), sprintf("timecoursePatterns-tier3-%d", Sys.getpid()))
 dir.create(sandbox, recursive = TRUE, showWarnings = FALSE)
 
 finish <- function() {
@@ -152,7 +69,7 @@ finish <- function() {
 }
 
 CLUSTER_METHOD <- Sys.getenv("CLUSTER_METHOD", "degpatterns")
-cat(sprintf("timecourse-patterns tier 3: recovery of known trajectory classes (cluster.method: %s)\n",
+cat(sprintf("timecoursePatterns tier 3: recovery of known trajectory classes (cluster.method: %s)\n",
             CLUSTER_METHOD))
 grp("Simulating")
 sim <- simulate(file.path(sandbox, "data"))
@@ -173,7 +90,7 @@ writeLines(c(
   "cluster:",
   sprintf("  method: %s", CLUSTER_METHOD),
   "report:",
-  "  title: \"timecourse-patterns tier 3\""
+  "  title: \"timecoursePatterns tier 3\""
 ), cfg)
 
 grp("Running the workflow")
@@ -192,11 +109,13 @@ arms <- c("A", "B")
 
 # --- 1. are the flat features excluded? ------------------------------------
 grp("Dynamic selection separates real shapes from flat noise")
+selected_ids <- list()
 for (arm in arms) {
   d <- read.delim(gzfile(file.path(res_dir, "differential", sprintf("%s_results.tsv.gz", arm))),
                   stringsAsFactors = FALSE)
   d$truth <- sim$truth[d$feature_id]
   d$dynamic <- as.logical(d$dynamic)
+  selected_ids[[arm]] <- d$feature_id[d$dynamic]
   flat <- d[d$truth == "Flat", ]
   real <- d[d$truth != "Flat", ]
   fpr <- mean(flat$dynamic)
@@ -231,6 +150,9 @@ summaries <- list()
 for (arm in arms) {
   cl <- read.delim(file.path(res_dir, "clusters", sprintf("%s_clusters.tsv", arm)),
                    stringsAsFactors = FALSE)
+  ids <- selected_ids[[arm]]
+  chk(!anyDuplicated(cl$feature_id) && setequal(ids, cl$feature_id),
+      sprintf("arm %s: every selected ID accounted for exactly once", arm))
   cl <- cl[cl$supercluster_label != "Unassigned", ]
   cl$truth <- sim$truth[cl$feature_id]
   cl <- cl[cl$truth != "Flat", ]

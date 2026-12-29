@@ -1,5 +1,5 @@
 # ---------------------------------------------------------------------------
-# timecourse-patterns: a Snakemake workflow for clustering dynamic features
+# timecoursePatterns: a Snakemake workflow for clustering dynamic features
 # in timecourse count data.
 #
 # Reads a counts matrix and a samplesheet; returns dynamic features grouped
@@ -26,6 +26,7 @@
 # ---------------------------------------------------------------------------
 
 import csv
+import json
 import os
 import re
 

@@ -8,7 +8,7 @@ output:
     theme: flatly
     df_print: kable
 params:
-  title: "timecourse-patterns results"
+  title: "timecoursePatterns results"
   results_dir: "results"
   arms: !r character()
   time_unit: "min"
@@ -23,13 +23,10 @@ rd <- function(...) {
   p <- file.path(R, ...)
   if (file.exists(p)) utils::read.delim(p, check.names = FALSE, stringsAsFactors = FALSE) else NULL
 }
-fig <- function(name) {
-  p <- file.path(R, "figures", paste0(name, ".png"))
-  if (file.exists(p)) knitr::include_graphics(p) else invisible(NULL)
-}
+html_figures <- "png" %in% params$config$figures$formats
 ```
 
-timecourse-patterns took a counts matrix over a timecourse and returned the features
+timecoursePatterns took a counts matrix over a timecourse and returned the features
 that change over time, grouped by the shape of that change.
 
 ## Inputs
@@ -71,9 +68,11 @@ if (!is.null(ls)) knitr::kable(ls, caption = "Library sizes")
 ## Quality control
 
 ```{r qc-figs, out.width = "49%", fig.show = "hold"}
-for (f in c("pca", "sample_correlation", "replicate_correlation")) {
-  p <- file.path(R, "qc", paste0(f, ".png"))
-  if (file.exists(p)) print(knitr::include_graphics(p))
+if (html_figures) {
+  knitr::include_graphics(file.path(R, "qc", c("pca.png", "sample_correlation.png",
+                                             "replicate_correlation.png")))
+} else {
+  cat("See the qc and figures directories for plots in the requested formats.")
 }
 ```
 
@@ -94,10 +93,8 @@ rows <- do.call(rbind, rows)
 if (!is.null(rows)) knitr::kable(rows)
 ```
 
-A feature is dynamic when it passes both gates: the significance test, and a
-floor on the range of its per-timepoint means on the transformed scale. The
-second gate is what stops a large experiment returning thousands of
-statistically significant features whose total excursion is negligible.
+The selection step used `r switch(cfg$differential$method, none = "variance ranking", lrt = "a likelihood-ratio test", wald_union = "Wald contrasts")`
+and required a minimum range of `r cfg$differential$min_range` across timepoint means.
 
 ## Trajectory classes
 
@@ -107,8 +104,11 @@ for (a in arms) {
   s <- rd("clusters", paste0(a, "_supercluster_sizes.tsv"))
   if (!is.null(s)) print(knitr::kable(s))
   cat("\n")
-  for (f in c("_supercluster_ribbon", "_supercluster_traces", "_dendrogram",
-              "_heatmap", "_degpatterns", "_dynamic_vs_static")) {
+  if (!html_figures) next
+  panels <- c("_supercluster_ribbon", "_supercluster_traces", "_dendrogram",
+              "_heatmap", "_dynamic_vs_static")
+  if (cfg$cluster$method == "degpatterns") panels <- c(panels, "_degpatterns")
+  for (f in panels) {
     p <- file.path(R, "figures", paste0(a, f, ".png"))
     if (file.exists(p)) cat(sprintf("![](%s)\n\n", p))
   }
@@ -149,8 +149,9 @@ if (!is.null(cs)) {
 
 How the cluster count was reached, which depends on `cluster.method`.
 degPatterns cuts its divisive tree itself, so there is one row per arm.
-k-means lists the mean silhouette width and within-cluster sum of squares of
-every k it tried. The row marked `selected` is the one that was used.
+k-means reports the within-cluster sum of squares for every k it tried.
+The optional sweep also reports mean silhouette width. The row marked
+`selected` is the one that was used.
 
 ## Cluster assignment quality
 

@@ -30,8 +30,8 @@ mat <- switch(
   vst  = SummarizedExperiment::assay(vst(dds, blind = blind)),
   rlog = SummarizedExperiment::assay(rlog(dds, blind = blind)),
   none = {
-    message("[transform] method: none, using counts as supplied")
-    as.matrix(counts(dds))
+    message("[transform] method: none, using measurements as supplied")
+    SummarizedExperiment::assay(dds)
   },
   stop(sprintf("unknown transform.method '%s'", method), call. = FALSE)
 )
@@ -47,20 +47,15 @@ bc <- cfg("batch_correct.method", "none")
 if (bc != "none") {
   bcol <- cfg_req("batch_correct.column")
   cd <- as.data.frame(SummarizedExperiment::colData(dds))
-  cd_assert(bcol %in% colnames(cd),
-            "batch_correct.column '%s' is not a colData column. Available: %s",
-            bcol, paste(colnames(cd), collapse = ", "))
-  batch <- factor(cd[[bcol]])
+  model <- batch_design(cd, bcol)
   cd_assert(bc == "limma", "unknown batch_correct.method '%s'", bc)
   cd_assert(requireNamespace("limma", quietly = TRUE),
             "batch_correct.method is limma but the limma package is not installed.")
-  # Preserve the time effect explicitly, or removeBatchEffect will regress out
-  # part of the signal along with the batch.
-  design <- stats::model.matrix(~ cd$time)
-  mat <- limma::removeBatchEffect(mat, batch = batch, design = design)
-  message(sprintf("[transform] limma::removeBatchEffect on '%s' (%d levels), time preserved",
-                  bcol, nlevels(batch)))
-  cd_note("batch_correct", list(method = bc, column = bcol, levels = levels(batch)))
+  mat <- limma::removeBatchEffect(mat, batch = model$batch, design = model$design)
+  message(sprintf("[transform] limma on '%s' (%d levels), group-time cells preserved",
+                  bcol, nlevels(model$batch)))
+  cd_note("batch_correct", list(method = bc, column = bcol, levels = levels(model$batch),
+                                protected_cells = ncol(model$design)))
 } else {
   cd_note("batch_correct", "none")
 }

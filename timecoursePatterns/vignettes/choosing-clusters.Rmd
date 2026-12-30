@@ -1,0 +1,187 @@
+---
+title: "Choosing and validating the number of clusters"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    mathjax: null
+vignette: >
+  %\VignetteIndexEntry{Choosing and validating the number of clusters}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      out.width = "100%", dpi = 144, error = FALSE)
+options(width = 80, digits = 3)
+```
+
+**Should a brief day 3 dip be grouped with a steady decrease?** Both fall
+initially, but the distinction matters if we want to identify regions
+that recover. We will use this question to decide how much detail to keep
+when two ways of choosing the number of clusters disagree.
+
+## Hold the input fixed
+
+We use the same 5,000 mouse CD8+ T-cell peaks as the introductory vignette
+([McDonald, Chick et al.](https://doi.org/10.1016/j.immuni.2023.05.005),
+GSE228171). Day 8 measures sorted terminal effectors and the earlier
+samples are unsorted. The curves can reflect cell composition as well as
+time. Running the code requires **DESeq2** and **SummarizedExperiment**.
+
+```{r load, message=FALSE}
+library(timecoursePatterns)
+folder <- system.file("extdata", package = "timecoursePatterns", mustWork = TRUE)
+dat <- read_timecourse(file.path(folder, "tcell-counts.tsv.gz"),
+                       file.path(folder, "tcell-samples.tsv"))
+tested <- test_timecourse(dat$counts, dat$samples)
+```
+
+Use one test result for all candidates so that the same peaks pass the
+same filters. Choose the search range before looking at the results.
+Here we compare two through six clusters. We use ten resamples for a
+quick demonstration. Increase that number and repeat with another seed
+to check whether small differences persist.
+
+```{r candidates}
+fit <- cluster_dynamic(tested, k = 2:6, resamples = 10, seed = 42)
+d <- fit$diagnostics
+d[, c("k", "silhouette", "stability", "selected")]
+k_shape <- d$k[d$selected]
+k_stable <- d$k[which.max(d$stability)]
+```
+
+```{r scores, fig.width=7, fig.height=3, fig.alt="Mean silhouette peaks at four clusters. Mean peer stability peaks at two."}
+par(mfrow = c(1, 2), mar = c(3.5, 3.8, 2, 0.8), mgp = c(2.3, 0.7, 0))
+for (metric in c("silhouette", "stability")) {
+  score <- d[[metric]]
+  plot(d$k, score, type = "b", xaxt = "n", bty = "l", las = 1,
+       pch = 1, xlab = "Number of clusters", ylab = "", main = metric)
+  axis(1, at = d$k)
+  best <- which.max(score)
+  points(d$k[best], score[best], pch = 16, cex = 1.6)
+}
+```
+
+Read each panel on its own scale. A filled point marks the maximum.
+
+- **Silhouette** asks whether a peak is closer on average to its own
+  cluster members than to another cluster. The distance is one minus
+  Pearson correlation. The default selects **k = `r k_shape`**.
+- **Stability** asks how much the set of other peaks in the same cluster
+  changes as libraries are resampled within each timepoint. The score is
+  the mean of the intersection-to-union ratios across peaks and draws.
+  It favors **k = `r k_stable`**
+  here. Set `selection = "stability"` in the call above to use this rule.
+
+A maximum at a search boundary only ranks the candidates we tried.
+If the upper boundary wins, consider whether a wider search would still
+yield groups large enough to interpret. Two is the smallest supported k.
+Neither criterion tests whether clustering is warranted in the first place.
+
+## Check the fits before comparing them
+
+```{r diagnostics}
+d[, c("k", "converged", "iterations", "initial_ifault",
+      "fallback", "resample_fallbacks")]
+stopifnot(all(d$converged))
+```
+
+`initial_ifault` is the status of the winning Hartigan-Wong start.
+A nonzero value triggers a Lloyd retry. `converged` describes the final
+fit and `resample_fallbacks` counts retries during resampling. Warnings
+can also arise from other starts. A converged fit can still miss a small
+class, especially when using `pilot_size`. Inspect the cluster sizes.
+
+## Find what the broader groups combine
+
+Refit the stability winner at fixed k. The random seed is the same and
+we only need the original assignments here. Match peaks by feature ID
+because cluster numbers are local to a fit. With several arms, match
+on the pair of feature ID and group.
+
+```{r crosswalk}
+broad <- cluster_dynamic(tested, k = k_stable, seed = 42)
+a <- fit$assignments
+b <- broad$assignments
+j <- match(a$feature_id, b$feature_id)
+stopifnot(!anyDuplicated(b$feature_id), !anyNA(j))
+fit$clusters[, c("cluster", "label", "n", "silhouette", "stability")]
+table(silhouette_fit = a$cluster, stability_fit = b$cluster[j])
+```
+
+```{r centers, fig.width=7, fig.height=3.6, fig.alt="The two broader centers are compared with the four more detailed trajectories."}
+par(mfrow = c(1, 2), mar = c(3.5, 3.6, 2, 0.5), mgp = c(2, 0.6, 0))
+limits <- range(fit$centers, broad$centers)
+limits[1] <- limits[1] - diff(limits) / 5  # Leave space for the key.
+for (model in list(broad, fit)) {
+  ids <- model$clusters$cluster
+  matplot(model$times, t(model$centers), type = "b", col = 1, lty = ids,
+          pch = ids, xaxt = "n", bty = "l", ylim = limits,
+          xlab = "Day", ylab = "Mean z-score", main = paste("k =", length(ids)))
+  axis(1, at = model$times)
+  legend("bottom", legend = ids, pch = ids, lty = ids, horiz = TRUE,
+         bty = "n", cex = 0.85, inset = c(0, -0.02))
+}
+```
+
+Read across a table row to see where a detailed group lands in the
+broader fit. K-means fits at different resolutions need not be nested.
+Follow the example peak from the introductory vignette.
+
+```{r one-peak}
+i <- match("Interval_111755", a$feature_id)
+stopifnot(!is.na(i))
+data.frame(k = c(k_stable, k_shape),
+           label = c(b$label[j[i]], a$label[i]),
+           margin = c(b$margin[j[i]], a$margin[i]))
+fit$means[i, ]
+```
+
+Both fits give this peak the same label. Look at the other members of
+its broader cluster in the table above. It combines all
+`r sum(a$cluster == a$cluster[i])` members of the detailed dip group with
+peaks that keep declining. For our question, keep **k = `r k_shape`**.
+The detailed fit separates those two behaviors. A broader
+partition may be useful when the goal is to summarize an early response.
+Record the reason for your choice alongside the candidate scores.
+
+## Check sensitivity to a second set of libraries
+
+As a diagnostic, split each day into two disjoint subsets and project
+both onto the same centers. Use the first library per day in one set and
+all remaining libraries in the other. Both sets must cover the full grid.
+
+```{r split}
+s <- dat$samples
+first <- !duplicated(s$time)
+project <- function(keep) {
+  meta <- s[keep, ]
+  x <- tested$values[a$feature_id, meta$sample, drop = FALSE]
+  pred <- predict(fit, newdata = x, samples = meta)
+  pred$cluster[match(a$feature_id, pred$feature_id)]
+}
+left <- project(first)
+right <- project(!first)
+ok <- !is.na(left) & !is.na(right)
+c(selected = nrow(a), comparable = sum(ok), agree = sum(left[ok] == right[ok]))
+table(first = left, remaining = right, useNA = "ifany")
+```
+
+The diagonal counts peaks that keep the same assignment. Off-diagonal
+cells show which shapes are easy to confuse. A constant profile has no
+assignment and is excluded from the agreement denominator.
+
+**This is a sensitivity check.** Both subsets contributed to normalization,
+selection and the fitted centers. Splitting afterward cannot estimate
+performance on independent data.
+
+For a held-out analysis, split independent samples **before** processing
+counts. Fit the model on discovery samples only. Process the validation
+samples separately, then project every available discovery hit onto the
+frozen centers, including hits that miss validation selection. Report
+how many were unavailable and how many retained their assignment.
+Compare independently refitted partitions with a label-invariant measure
+such as adjusted Rand index. The
+[worked zebrafish analysis](https://github.com/bchick/timecoursePatterns/blob/main/benchmarks/validation/README.md)
+reports both measures and their denominators.

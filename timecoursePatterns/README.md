@@ -2,8 +2,29 @@
 
 Find features that change over time, group them by shape and compare
 treatment arms using one set of cluster IDs. The package accepts raw counts
-through DESeq2 or a matrix of transformed measurements. It runs independently
+through DESeq2 with optional edgeR testing, or a matrix of transformed measurements. It runs independently
 of Snakemake and DEGreport. This is a development build.
+
+## Package vignettes
+
+1. [Finding a transient change in chromatin accessibility](vignettes/t-cell-timecourse.Rmd)
+   follows one CD8+ T-cell peak from raw counts to a cluster assignment.
+2. [Comparing two arms with a shared baseline](vignettes/multi-arm-designs.Rmd)
+   uses simulated counts to examine batch adjustment, opposing responses
+   and genes selected in only one arm. It also demonstrates joint tests,
+   fuzzy weights, enrichment and a standalone HTML report.
+3. [Choosing and validating the number of clusters](vignettes/choosing-clusters.Rmd)
+   shows why silhouette and stability can favor different resolutions and
+   checks how sensitive the assignments are to the choice of libraries.
+
+From the repository root, run `pixi run --locked -e fast vignette-package`
+and open the HTML files in `.pixi/vignettes/`. The examples run offline
+using the bundled data and the simulated counts.
+
+If you installed a source archive built with `R CMD build`, list the guides
+with `vignette(package = "timecoursePatterns")` and open one in R with
+`vignette("multi-arm-designs", package = "timecoursePatterns")`.
+Installing directly from the source directory skips vignette generation.
 
 ## Try the demo
 
@@ -34,6 +55,9 @@ For counts, install the Bioconductor dependencies in your R environment.
 ```r
 if (!requireNamespace("BiocManager", quietly = TRUE)) install.packages("BiocManager")
 BiocManager::install(c("DESeq2", "SummarizedExperiment", "limma"))
+# Optional quasi-likelihood tests, medoids and HTML summaries
+BiocManager::install("edgeR")  # version 4.4 or later
+install.packages(c("cluster", "knitr"))
 ```
 
 Pixi users can instead run `pixi run --locked -e fast install-package`
@@ -43,6 +67,7 @@ and start `pixi run --locked -e fast R`. Run
 ```r
 library(timecoursePatterns)
 dat <- read_timecourse("demo/counts.tsv", "demo/samplesheet.tsv")
+check_design(dat$samples, dat$counts, resamples = 20)
 test <- test_timecourse(dat$counts, dat$samples)
 fit <- cluster_dynamic(test, k = 3:8, resamples = 20, seed = 42)
 fit$diagnostics
@@ -132,10 +157,39 @@ head(cmp[order(cmp$profile_rms, decreasing = TRUE), ])
 The comparison retains the union of selected features. A feature selected
 in only one arm has missing shape distance and cluster agreement. A
 difference in significance across arms does not establish a time-by-arm
-interaction. For new measurements on the same time grid, use
+interaction. For an omnibus test on independent libraries use
+`test_interaction(counts, samples)` before within-arm selection. Separate
+baselines allow a persistent arm effect under the null. Shared baseline
+libraries enter once, with a common starting mean. Check model rank with
+`check_design(samples, counts, mode = "interaction")`.
+
+For new measurements on the same time grid, use
 `predict(fit, newdata = values, samples = samples)` on transformed values.
-Inspect distances and margins because prediction assigns every varying
-profile, including those far from all reference centers.
+By default every varying profile is assigned. Set named `max_distance`
+or `min_margin` limits to leave distant or ambiguous profiles unassigned.
+Inspect `status` and `reason` and report the fraction retained.
+
+## Options for further analysis
+
+- `engine = "edgeR"` in any count test uses a quasi-likelihood F test
+  with DESeq2 size factors and BH adjustment. Within-arm clustering keeps
+  the existing DESeq2 transform and range gate. In the repository's
+  simulations this reduced false calls and missed some additional signals.
+  Choose the engine before examining results.
+- `method = "medoids"` uses PAM. Its memory cost is quadratic in the number
+  of profiles. `method = "fuzzy"` gives a `membership` matrix. Fuzzy fits allow
+  500 iterations by default. Hard assignments determine
+  silhouettes, enrichment and stability. The experimental `method = "rare"`
+  uses farthest-first k-medians. Outliers can capture centers and larger
+  classes can be missed. Compare against k-means across seeds.
+- Use `plot_feature(test, id)` for transformed replicates or
+  `plot_feature(fit, id)` for means. Use `compare_patterns(fit, other)`
+  for matched assignments, coverage, Jaccard indices and adjusted Rand
+  index between partitions on the same time grid.
+- Supply your own named feature sets and explicit background to
+  `enrich_patterns(fit, sets, universe)`. Adjustment covers all returned
+  arm, cluster and set combinations. Save an offline summary of a fit
+  with `report_patterns(fit, "patterns.html")`.
 
 ## Convergence
 

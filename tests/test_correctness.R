@@ -55,8 +55,9 @@ adj_rand <- function(a, b) {
 # the session ends, and quit() does not run on.exit handlers, so a sandbox
 # placed there is gone before anyone can look at it. Cleanup is explicit,
 # in finish() below.
-sandbox <- file.path(dirname(tempdir()), sprintf("timecoursePatterns-tier3-%d", Sys.getpid()))
-dir.create(sandbox, recursive = TRUE, showWarnings = FALSE)
+# Separate runners can share /tmp while reusing the same process ID.
+sandbox <- tempfile("timecoursePatterns-tier3-", tmpdir = dirname(tempdir()))
+stopifnot(dir.create(sandbox))
 
 finish <- function() {
   if (F == 0L && !identical(Sys.getenv("KEEP_SANDBOX"), "1")) {

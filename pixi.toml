@@ -31,6 +31,10 @@ depends-on = ["postinstall"]
 cmd = "bash tests/test_package.sh"
 depends-on = ["postinstall"]
 
+[tasks.vignette-package]
+cmd = """TZ=UTC R_LIBS_USER=.pixi/r-library OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 Rscript -e 'for (src in Sys.glob("timecoursePatterns/vignettes/*.Rmd")) rmarkdown::render(src, output_dir = ".pixi/vignettes", envir = new.env())'"""
+depends-on = ["install-package"]
+
 [tasks.demo-package]
 cmd = "TZ=UTC R_LIBS_USER=.pixi/r-library Rscript demo/run_package.R"
 depends-on = ["install-package"]
@@ -80,6 +84,7 @@ r-base = "4.4.*"
 
 # Bioconductor core
 bioconductor-deseq2 = "*"
+bioconductor-edger = ">=4.4,<4.5"
 bioconductor-complexheatmap = "*"
 bioconductor-limma = "*"
 bioconductor-summarizedexperiment = "*"

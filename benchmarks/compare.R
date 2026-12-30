@@ -1,5 +1,5 @@
 # Validate a saved run and benchmark pooled and per-arm clustering on the same
-# frozen DESeq2 selection and transformed replicate matrix.
+# frozen count selection and transformed replicate matrix.
 # Per-arm rows refit each arm separately using the pooled fit's k and settings;
 # pooled rows benchmark the shared multi-arm partition directly.
 suppressPackageStartupMessages(library(timecoursePatterns))
@@ -178,6 +178,8 @@ format_timing_row <- function(scope_label, group_label, method, r, seed,
     scope = scope_label,
     group = group_label,
     method = method,
+    count_engine = .run_engine(test$settings),
+    tcp_method = .run_method(fit$settings),
     run = r,
     seed = seed,
     pilot_mode = pilot_mode,
@@ -217,7 +219,7 @@ bench_pooled <- function() {
 
   pooled_methods <- intersect(all_methods, c("tcp", "ward"))
   if ("degreport" %in% methods) {
-    notes <<- c(notes, "DEGreport is single-arm and is benchmarked in per_arm scope only.")
+    notes <<- c(notes, "The benchmark compares DEGreport per arm to match one trajectory per feature.")
   }
   if (n_var > 5000L && "ward" %in% pooled_methods) {
     if (scope_opt == "pooled" || length(arms) == 1L) {
@@ -242,7 +244,7 @@ bench_pooled <- function() {
         test, k = k, fdr = fit$settings$fdr, min_range = fit$settings$min_range,
         resamples = 0L, seed = seed, nstart = fit$settings$nstart,
         iter_max = fit$settings$iter_max, turn_fraction = fit$settings$turn_fraction,
-        pilot_size = active_pilot_size
+        pilot_size = active_pilot_size, method = .run_method(fit$settings)
       )
       stopifnot(identical(res$assignments$feature_id, a$feature_id),
                 identical(res$assignments$group, a$group))
@@ -331,7 +333,7 @@ bench_arm <- function(arm) {
       res <- cluster_trajectories(
         x_all, meta, k = k, seed = seed, nstart = fit$settings$nstart,
         iter_max = fit$settings$iter_max, baseline = test$settings$baseline,
-        pilot_size = active_pilot_size
+        pilot_size = active_pilot_size, method = .run_method(fit$settings)
       )
       stopifnot(identical(res$assignments$feature_id, keys_all))
       res$assignments$cluster

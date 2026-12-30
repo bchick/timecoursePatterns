@@ -20,6 +20,15 @@ from it. It takes the matrix path as its first argument and otherwise reads
 `demo/_source_featureCounts.txt`, a git-ignored location, so a copy can sit
 there without being committed.
 
+The R package includes the same two inputs for its offline vignette.
+After regenerating the demo, refresh them from the repository root.
+`check-package` verifies that both copies match.
+
+```bash
+gzip -n -9 -c demo/counts.tsv > timecoursePatterns/inst/extdata/tcell-counts.tsv.gz
+cp demo/samplesheet.tsv timecoursePatterns/inst/extdata/tcell-samples.tsv
+```
+
 ## Design
 
 Nine libraries, one arm, four timepoints, in days post infection.

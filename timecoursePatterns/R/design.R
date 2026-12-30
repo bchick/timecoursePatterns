@@ -62,7 +62,12 @@
 }
 
 .check_options <- function(k, resamples, seed, nstart, iter_max, turn_fraction, design,
-                           selection, pilot_size) {
+                           selection, pilot_size, method) {
+  if (!is.character(method) || length(method) != 1L ||
+      !method %in% c("kmeans", "medoids", "fuzzy", "rare")) {
+    stop("Choose kmeans, medoids, fuzzy or rare.")
+  }
+  if (method != "kmeans" && !is.null(pilot_size)) stop("pilot_size requires kmeans.")
   if (!is.numeric(k) || !length(k) || anyDuplicated(k)) {
     stop("Supply distinct integer values of k.")
   }
@@ -85,7 +90,8 @@
   }
   list(k = k, resamples = resamples, seed = .whole(seed, "seed", 0L),
        nstart = .whole(nstart, "nstart"), iter_max = .whole(iter_max, "iter_max"),
-       turn_fraction = turn_fraction, selection = selection, pilot_size = pilot_size)
+       turn_fraction = turn_fraction, selection = selection, pilot_size = pilot_size,
+       method = method)
 }
 
 .all_features <- function(values, design) {

@@ -1,6 +1,12 @@
 # Apply a frozen set of centroids to new samples. The caller selects features
 # before prediction, so no additional significance testing is implied.
-predict.timecourse_patterns <- function(object, newdata, samples, baseline = "shared", ...) {
+predict.timecourse_patterns <- function(object, newdata, samples, baseline = "shared", ...,
+                                        max_distance = NULL, min_margin = NULL) {
+  if (!is.null(max_distance)) .nonnegative(max_distance, "max_distance")
+  if (!is.null(min_margin)) {
+    .nonnegative(min_margin, "min_margin")
+    if (min_margin > 1) stop("min_margin must be at most one.")
+  }
   design <- .design(newdata, samples, baseline)
   if (!identical(design$times, object$times)) stop("The timepoints must match the fitted grid.")
   x <- newdata[, design$samples$sample, drop = FALSE]
@@ -12,14 +18,31 @@ predict.timecourse_patterns <- function(object, newdata, samples, baseline = "sh
   index$label <- "Unassigned"
   index$status <- ifelse(ok, "assigned", "constant")
   index$distance <- index$margin <- NA_real_
+  index$reason <- NA_character_
+  if (!is.null(object$membership)) {
+    u <- matrix(NA_real_, nrow(index), nrow(object$centers),
+                dimnames = list(NULL, rownames(object$centers)))
+  }
   if (any(ok)) {
-    d <- .distances(scaled$z[ok, , drop = FALSE], object$centers)
+    d <- .prototype_distances(scaled$z[ok, , drop = FALSE], object$centers, object$settings$method)
     cluster <- max.col(-d, ties.method = "first")
     index$cluster[ok] <- cluster
     index$label[ok] <- object$clusters$label[cluster]
     index$distance[ok] <- sqrt(d[cbind(seq_len(nrow(d)), cluster)])
     index$margin[ok] <- .separation(d, cluster)
+    if (!is.null(object$membership)) u[ok, ] <- .membership(d)
+    far <- ambiguous <- rep(FALSE, nrow(index))
+    if (!is.null(max_distance)) far <- ok & index$distance > max_distance
+    if (!is.null(min_margin)) ambiguous <- ok & index$margin < min_margin
+    index$reason[far] <- "distance"
+    index$reason[ambiguous] <- "margin"
+    index$reason[far & ambiguous] <- "distance and margin"
+    reject <- far | ambiguous
+    index$status[reject] <- "rejected"
+    index$cluster[reject] <- NA_integer_
+    index$label[reject] <- "Unassigned"
   }
+  if (!is.null(object$membership)) attr(index, "membership") <- u
   index
 }
 

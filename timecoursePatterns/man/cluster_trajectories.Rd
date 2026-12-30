@@ -6,9 +6,10 @@
 \title{Cluster time courses on a common grid}
 \usage{
 cluster_trajectories(values, samples, k = 10L, resamples = 0L,
-  seed = 42L, nstart = 25L, iter_max = 100L,
+  seed = 42L, nstart = 25L,
+  iter_max = if (method == "fuzzy") 500L else 100L,
   turn_fraction = 0.25, baseline = "shared",
-  selection = "silhouette", pilot_size = NULL)
+  selection = "silhouette", pilot_size = NULL, method = "kmeans")
 
 fit_trajectories(means, k, seed, nstart = 25L, iter_max = 100L,
   pilot_size = NULL)
@@ -18,8 +19,8 @@ fit_trajectories(means, k, seed, nstart = 25L, iter_max = 100L,
 \method{plot}{timecourse_patterns}(x, ...)
 }
 \description{
-Group standardized trajectories by k-means. All arms share centroids.
-The lower-level function accepts precomputed timepoint means.
+Group standardized trajectories using centers shared across arms.
+The lower-level function fits k-means on precomputed timepoint means.
 }
 \arguments{
 \item{values}{Finite numeric feature-by-sample matrix. Supply transformed
@@ -41,7 +42,10 @@ and Hartigan-Wong fitting. An integer greater than the largest k enables
 k-means++ seeding and multiple starts on a uniform sample of up to this
 many profiles. Refine the best pilot centers by Lloyd iterations on all
 varying profiles. A small pilot may miss rare shapes.}
-\item{nstart, iter_max}{Number of starts and maximum iterations for k-means.}
+\item{method}{One of \code{"kmeans"}, \code{"medoids"}, \code{"fuzzy"}
+or experimental \code{"rare"}. Only k-means supports pilot initialization.}
+\item{nstart, iter_max}{Number of starts for k-means and fuzzy c-means,
+and maximum iterations for all methods except medoids.}
 \item{turn_fraction}{Fraction of centroid range an interior maximum or minimum
 must clear both endpoints by to indicate a reversal, strictly between 0 and 1.}
 \item{baseline}{Reserved group name for samples shared between arms.
@@ -63,6 +67,17 @@ called transient increasing. Without a qualifying turn, a rising trajectory
 is late if its trapezoidal area falls below the line joining the endpoints.
 The area calculation uses the actual sampling intervals.
 
+Medoids use Euclidean PAM from \pkg{cluster} and require quadratic memory.
+Fuzzy c-means uses exponent two and retains the converged start with the
+smallest weighted squared error among fits with all hard groups occupied.
+Weights describe similarity and have no probability interpretation.
+Experimental farthest-first k-medians starts with one random profile, adds
+distant profiles and iterates coordinate medians using Manhattan distance.
+It can isolate very small groups but can also select outliers or miss more
+abundant groups. Check sensitivity to seeds and k.
+
+Stability, silhouette and within-cluster sums of squares use hard assignments
+(largest membership for fuzzy fits) and arithmetic group means.
 Silhouette widths use correlation dissimilarity (one minus Pearson
 correlation). Squared Euclidean distances on these standardized rows are
 proportional to this dissimilarity. Average distances to each cluster are
@@ -88,19 +103,22 @@ nearest competing squared distances, floored at zero. \code{clusters} and
 \code{centers} summarize the clusters in descending size order.
 \code{diagnostics} reports mean silhouette, stability and within-cluster sum
 of squares by k. It records the final \code{algorithm}, \code{iterations}
-and \code{converged} flag. For full-data initialization, \code{initial_ifault}
+and \code{converged} flag. For full-data k-means initialization, \code{initial_ifault}
 is the winning Hartigan-Wong status code. A nonzero code triggers Lloyd
 refinement (\code{fallback}). For pilot initialization the code is missing
 and planned Lloyd refinement has \code{fallback = FALSE}.
 \code{resample_fallbacks} counts retries across bootstrap draws for each k.
 Warnings from other starts can occur even when the winning start converges.
 Empty clusters or a failed final fit stop the analysis.
+PAM iteration counts are unavailable. For fuzzy fits \code{membership}
+gives one row per assignment and one column per cluster, with missing
+entries for constant rows. For other methods this component is null.
 \code{times} and \code{settings} record the grid and parameters.
 \code{fit_trajectories} returns the underlying \code{\link[stats]{kmeans}}
 object with its original numbering, \code{algorithm}, \code{converged},
 \code{initial_ifault} and \code{fallback}. Its final iteration count is
 \code{iter}. Print and plot return their input
-invisibly. The plot shows means and interquartile bands across profiles.
+invisibly. The plot shows fitted centers and interquartile bands across profiles.
 }
 \examples{
 m <- rbind(a = c(0, 1, 3), b = c(0, 2, 3), c = c(4, 2, 0), d = c(4, 1, 0))
@@ -112,4 +130,5 @@ fit <- cluster_trajectories(x, samples, k = 2, resamples = 5)
 fit$assignments
 fit$diagnostics
 plot(fit)
+cluster_trajectories(x, samples, k = 2, method = "fuzzy")$membership
 }

@@ -51,10 +51,7 @@
   dds
 }
 
-test_timecourse <- function(counts, samples, min_mean = 10, size_factors = NULL,
-                            batch = NULL, baseline = "shared") {
-  design <- .design(counts, samples, baseline)
-  .nonnegative(min_mean, "min_mean")
+.check_counts <- function(counts, size_factors) {
   if (any(counts < 0 | counts > .Machine$integer.max | counts != floor(counts))) {
     stop("DESeq2 needs nonnegative integer counts. Use cluster_trajectories for values.")
   }
@@ -64,11 +61,15 @@ test_timecourse <- function(counts, samples, min_mean = 10, size_factors = NULL,
        any(!is.finite(size_factors) | size_factors <= 0))) {
     stop("size_factors must contain one positive finite value named for each sample.")
   }
+}
+
+test_timecourse <- function(counts, samples, min_mean = 10, size_factors = NULL,
+                            batch = NULL, baseline = "shared", engine = "DESeq2") {
+  design <- .design(counts, samples, baseline)
+  .nonnegative(min_mean, "min_mean")
+  .check_counts(counts, size_factors)
   models <- .count_design(design, batch)
-  if (!requireNamespace("DESeq2", quietly = TRUE) ||
-      !requireNamespace("SummarizedExperiment", quietly = TRUE)) {
-    stop("Install DESeq2 and SummarizedExperiment to analyze counts.")
-  }
+  engine <- .engine(engine)
   if (!is.null(batch) && !requireNamespace("limma", quietly = TRUE)) {
     stop("Install limma to adjust transformed values for batch.")
   }
@@ -97,25 +98,24 @@ test_timecourse <- function(counts, samples, min_mean = 10, size_factors = NULL,
 
   tests <- lapply(names(models$models), function(arm) {
     model <- models$models[[arm]]
-    x <- counts[, rownames(model$data), drop = FALSE]
-    fit <- .new_dds(x, model$data, model$full, size_factors)
-    fit <- DESeq2::DESeq(fit, test = "LRT", reduced = model$reduced, quiet = TRUE)
-    result <- as.data.frame(DESeq2::results(fit))
+    fit <- .test_model(counts, model, size_factors, engine)
+    result <- fit$table
     stopifnot(identical(rownames(result), rownames(means)))
     arm_means <- means[, design$grid[[arm]], drop = FALSE]
     ranges <- apply(arm_means, 1L, function(z) diff(range(z)))
     tab <- data.frame(feature_id = rownames(result), group = arm,
                       result[, c("baseMean", "stat", "pvalue", "padj")],
                       range = unname(ranges), row.names = NULL)
-    list(table = tab, factors = DESeq2::sizeFactors(fit))
+    list(table = tab, factors = fit$factors)
   })
   names(tests) <- names(models$models)
   statistics <- do.call(rbind, lapply(tests, function(x) x$table))
   rownames(statistics) <- NULL
-  settings <- list(min_mean = min_mean, baseline = baseline, batch = batch,
+  settings <- list(engine = engine, min_mean = min_mean, baseline = baseline, batch = batch,
                    transform = if (fast) "vst" else "varianceStabilizingTransformation",
                    normalization = if (is.null(size_factors)) "median_of_ratios" else "external",
                    DESeq2 = as.character(utils::packageVersion("DESeq2")))
+  if (engine == "edgeR") settings$edgeR <- as.character(utils::packageVersion("edgeR"))
   structure(list(statistics = statistics, values = values, design = design, settings = settings,
                  filtered_ids = names(keep)[!keep],
                  size_factors = list(transform = DESeq2::sizeFactors(dds),
@@ -125,14 +125,16 @@ test_timecourse <- function(counts, samples, min_mean = 10, size_factors = NULL,
 
 cluster_dynamic <- function(test, k = 10L, fdr = 0.01, min_range = 0.5,
                             resamples = 0L, seed = 42L, nstart = 25L,
-                            iter_max = 100L, turn_fraction = 0.25,
-                            selection = "silhouette", pilot_size = NULL) {
+                            iter_max = if (method == "fuzzy") 500L else 100L,
+                            turn_fraction = 0.25,
+                            selection = "silhouette", pilot_size = NULL,
+                            method = "kmeans") {
   if (!inherits(test, "timecourse_test")) stop("Pass the result of test_timecourse().")
   .nonnegative(fdr, "fdr")
   if (fdr <= 0 || fdr > 1) stop("fdr must be in (0, 1].")
   .nonnegative(min_range, "min_range")
   options <- .check_options(k, resamples, seed, nstart, iter_max, turn_fraction,
-                            test$design, selection, pilot_size)
+                            test$design, selection, pilot_size, method)
   tab <- test$statistics
   tab$dynamic <- !is.na(tab$padj) & tab$padj < fdr & tab$range >= min_range
   if (!any(tab$dynamic)) stop("No features passed both the FDR and range filters.")
@@ -147,12 +149,13 @@ cluster_dynamic <- function(test, k = 10L, fdr = 0.01, min_range = 0.5,
 }
 
 analyze_counts <- function(counts, samples, ..., min_mean = 10, size_factors = NULL,
-                           batch = NULL, baseline = "shared") {
-  test <- test_timecourse(counts, samples, min_mean, size_factors, batch, baseline)
+                           batch = NULL, baseline = "shared", engine = "DESeq2") {
+  test <- test_timecourse(counts, samples, min_mean, size_factors, batch, baseline, engine)
   cluster_dynamic(test, ...)
 }
 
 print.timecourse_test <- function(x, ...) {
+  if (identical(x$settings$engine, "edgeR")) cat("edgeR QL", x$settings$edgeR, "with ")
   cat(sprintf("DESeq2 %s, %d features retained, %d filtered, %s\n",
               x$settings$DESeq2, nrow(x$values), length(x$filtered_ids), x$settings$transform))
   print(table(x$design$samples$group, x$design$samples$time,

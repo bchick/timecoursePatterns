@@ -52,11 +52,16 @@
   }
 }
 
+# Runs predating optional engines always used DESeq2 and k-means.
+.run_engine <- function(s) if (is.null(s$engine)) "DESeq2" else s$engine
+.run_method <- function(s) if (is.null(s$method)) "kmeans" else s$method
+
 .collect_versions <- function(test = NULL) {
   out <- list(
     R = R.version.string,
     timecoursePatterns = .installed_version("timecoursePatterns"),
     DESeq2 = if (!is.null(test)) test$settings$DESeq2 else .installed_version("DESeq2"),
+    edgeR = if (!is.null(test)) test$settings$edgeR,
     SummarizedExperiment = .installed_version("SummarizedExperiment"),
     limma = .installed_version("limma")
   )
@@ -97,6 +102,7 @@
     objects = object_records,
     artifacts = artifact_records,
     settings = list(
+      engine = .run_engine(test$settings), method = .run_method(fit$settings),
       k_requested = as.integer(fit$settings$k),
       k_selected = as.integer(nrow(fit$centers)),
       seed = as.integer(fit$settings$seed),
@@ -336,7 +342,7 @@ validate_run <- function(run_dir, allow_legacy = FALSE) {
     stop("patterns.rds in '", run_dir, "' is not a timecourse_patterns object.")
   }
   if (is.null(fit$statistics) || !is.data.frame(fit$statistics) || !is.data.frame(test$statistics)) {
-    stop("Both test.rds and patterns.rds must include DESeq2 statistics from test_timecourse()/cluster_dynamic().")
+    stop("Both test.rds and patterns.rds must include count test statistics from test_timecourse()/cluster_dynamic().")
   }
 
   # Validate sample table, value matrix, and time grid.
@@ -414,7 +420,7 @@ validate_run <- function(run_dir, allow_legacy = FALSE) {
       !identical(as.character(test$statistics$group), as.character(fit$statistics$group)) ||
       !isTRUE(all.equal(test$statistics[, req_stat_cols], fit$statistics[, req_stat_cols],
                         tolerance = 1e-12, check.attributes = FALSE))) {
-    stop("DESeq2 statistics in patterns.rds do not match test.rds (possible mixed run).")
+    stop("count test statistics in patterns.rds do not match test.rds (possible mixed run).")
   }
 
   expected_dynamic <- !is.na(test$statistics$padj) &
@@ -468,6 +474,10 @@ validate_run <- function(run_dir, allow_legacy = FALSE) {
   # Cross-check manifest metadata against loaded objects when manifest is present.
   if (!is.null(manifest)) {
     ms <- manifest$settings
+    if (!identical(.run_engine(ms), .run_engine(test$settings)) ||
+        !identical(.run_method(ms), .run_method(fit$settings))) {
+      stop("Manifest count engine or clustering method does not match the stored run.")
+    }
     if (!identical(as.integer(ms$k_selected), as.integer(k)) ||
         !identical(as.integer(ms$seed), as.integer(fit$settings$seed)) ||
         !identical(as.integer(ms$nstart), as.integer(fit$settings$nstart)) ||

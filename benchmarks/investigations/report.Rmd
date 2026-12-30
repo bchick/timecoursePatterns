@@ -1,0 +1,301 @@
+---
+title: "Where timecoursePatterns works and where it needs more testing"
+subtitle: "Four benchmark investigations and development build 0.1.0.9001 follow-up"
+output:
+  html_document:
+    self_contained: true
+    toc: true
+    mathjax: null
+    theme: readable
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE, fig.width = 8.2, fig.height = 3,
+                      out.width = "100%", dpi = 150, error = FALSE)
+library(ggplot2)
+source("../../workflow/scripts/lib/theme.R")
+load_result <- function(id) read.delim(file.path("../results/investigations", paste0(id, ".tsv")))
+cal <- load_result("calibration")
+pub <- load_result("public")
+rare <- load_result("rare")
+methods <- load_result("methods")
+subsets <- load_result("subsets")
+sens <- load_result("sensitivity")
+pct <- function(x) sprintf("%.1f%%", 100 * x)
+style <- theme_minimal(base_size = 12) +
+  theme(legend.position = "bottom", panel.grid.minor = element_blank(),
+        strip.text = element_text(face = "bold"), axis.title = element_text(size = 10))
+```
+
+**Recommendation. Keep the development build available for evaluation.**
+The package recovers common simulated classes well and reproduces many
+assignments in unseen libraries. False calls in stable counts and missed
+rare shapes warrant further work before a stable release. All analyses
+used existing package defaults unless specified. No release settings were
+changed.
+
+## 1. How often does a stable timecourse look dynamic?
+
+We generated 272 independent datasets with 1,000 genes each. The design
+crossed two or four replicates, three or five times, lower or higher
+dispersion, and either no batch or two balanced batches. Each combination
+had 12 fully stable datasets and five with 300 real changes. We held
+the count prefilter, relative library sizes and transformed range gate
+fixed across tests. All genes passed prefiltering.
+
+```{r calibration}
+null <- subset(cal, scenario == "null")
+mixed <- subset(cal, scenario == "mixed")
+labels <- c(package = "DESeq2 LRT", deseq_bh = "LRT with plain BH",
+            qlf = "edgeR QL", known_lrt = "Known dispersion")
+results <- do.call(rbind, lapply(names(labels), function(id) {
+  n <- subset(null, method == id)
+  m <- subset(mixed, method == id)
+  calls <- sum(n$fp > 0)
+  ci <- binom.test(calls, nrow(n))$conf.int
+  data.frame(Test = labels[id], Null = sprintf("%d / %d", calls, nrow(n)),
+             Frequency = pct(calls / nrow(n)), Interval = paste(pct(ci), collapse = " to "),
+             Recall = pct(mean(m$tp / m$signals)), FDP = sprintf("%.2f%%", mean(m$fdp) * 100))
+}))
+knitr::kable(results, row.names = FALSE)
+```
+
+**Null** counts datasets with any false call. The interval is a descriptive
+95% binomial interval pooling different designs. In a fully stable dataset,
+every call is false, so even a single call gives a false discovery
+proportion (FDP) of one. The package made 21 false calls across 192,000
+stable genes. **Recall** and **FDP** in the last two columns are averages
+over the 80 mixed datasets. Zero calls contribute zero FDP.
+
+```{r null-chart, fig.alt="At higher dispersion the package selected at least one gene in 12 of 96 all-stable datasets."}
+d <- subset(null, method %in% c("package", "qlf"))
+z <- aggregate(I(fp > 0) ~ method + dispersion, d, sum)
+names(z)[3] <- "calls"
+z$Test <- factor(labels[z$method], levels = labels[c("package", "qlf")])
+z$panel <- paste("Dispersion component", z$dispersion)
+ggplot(z, aes(Test, calls, fill = Test)) +
+  geom_col(width = 0.64) +
+  geom_text(aes(label = paste(calls, "of 96")), vjust = -0.55) +
+  facet_wrap(~panel) + scale_fill_manual(values = cat_palette[1:2]) +
+  scale_y_continuous(expand = expansion(mult = c(0, 0.18))) +
+  labs(x = NULL, y = "Null datasets with any calls") + style + theme(legend.position = "none")
+```
+
+The DESeq2 likelihood ratio test (LRT) made calls in 3 of 96 low-dispersion
+and 12 of 96 high-dispersion null datasets. Marginal counts were 6 and 9
+with two and four replicates, 6 and 9 with three and five times, and 9
+and 6 without and with batch adjustment. Each contrast pools the other
+factors. The sample sizes do not support a causal ranking of these factors.
+
+Applying Benjamini-Hochberg (BH) adjustment to all available raw DESeq2
+p-values gave the same aggregate results. Providing edgeR's likelihood
+ratio test the true dispersions and library offsets reduced false calls.
+That diagnostic also changes the model implementation. It cannot isolate
+the cause. The edgeR quasi-likelihood (QL) test gave fewer false discoveries
+at the cost of some recall, especially in the more dispersed data.
+
+### Does the tradeoff carry over to real samples?
+
+In a follow-up, each of the three yeast replicate indices took a turn as
+the validation set. The QL comparison reused the training design, DESeq2
+offsets and transformed values. We changed only the significance test and
+refit the five clusters.
+
+```{r sensitivities}
+knitr::kable(data.frame(Held = sens$held, Arm = sens$arm, LRT = sens$lrt, QL = sens$qlf,
+                       Both = sens$overlap, ARI = round(sens$ari, 3),
+                       LRT_retention = pct(sens$lrt_retained / sens$lrt_projectable),
+                       QL_retention = pct(sens$qlf_retained / sens$qlf_projectable)))
+```
+
+QL selected fewer genes in all six comparisons. The partitions agreed
+closely among shared selections. The higher retention for QL is measured
+on a smaller set of genes. The splits overlap, and biological accuracy
+is unknown.
+
+## 2. Do assignments transfer to unseen samples?
+
+Both studies have separate baselines for each arm. Within each arm and
+time, we withheld the last library by sample ID before selecting genes
+or fitting five clusters. We resampled the two discovery libraries ten
+times per cell. We projected the withheld trajectories onto frozen
+centers. The split measures reproducibility within a study.
+
+```{r transfer}
+knitr::kable(data.frame(Study = pub$study, Arm = pub$arm, Assigned = pub$assigned,
+                       Projectable = pub$projectable, Retained = pub$retained,
+                       Retention = pct(pub$retained / pub$projectable),
+                       Stability = round(pub$stability, 3)))
+```
+
+- **Fission yeast.** The [Leong et al. data](https://bioconductor.org/packages/fission/)
+  cover six times after stress in wild type and an atf21 deletion strain.
+  We fit raw counts with DESeq2 and transformed held-out counts separately.
+  Among 1,511 genes assigned in both arms, 1,306 (86.4%) shared a cluster.
+  Independent assignments with the observed cluster frequencies would
+  agree 21.4% of the time.
+- **Arabidopsis.** [GSE266991](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE266991)
+  measures jazD plants over five times after coronatine (COR) or mock
+  treatment. We used log2(TPM + 1) and ranked genes by their training
+  timepoint range. The top 1,000 per arm overlapped by 231. We fit both
+  arms for all 1,769 genes in the union, including quiet counterparts.
+  Of 1,757 with two assignments, 466 (26.5%) shared a cluster. The
+  independent-assignment reference was 12.4%.
+
+The inclusion rules differ. These agreement percentages cannot rank
+the two studies. Neither measurement tests an interaction. Library
+splitting does not establish independence of subjects or cultures.
+
+```{r marker, fig.alt="ORE1 increases under coronatine and reaches its maximum at 24 hours in both discovery and validation."}
+o <- load_result("ore1")
+o$Sample <- ifelse(o$held, "Held-out library", "Training mean")
+ggplot(o, aes(time, value, color = group, linetype = Sample, shape = Sample)) +
+  geom_line(linewidth = 0.9) + geom_point(size = 2.6) +
+  scale_color_manual(values = cat_palette[1:2], name = NULL) +
+  scale_x_continuous(breaks = sort(unique(o$time))) +
+  labs(x = "Hours", y = "ORE1 log2(TPM + 1)") + style
+```
+
+The [published ORE1 response](https://pmc.ncbi.nlm.nih.gov/articles/PMC12393414/)
+was a prespecified check. Its expression peaked at 24 hours after COR
+in training and validation. One marker cannot establish genome-wide accuracy.
+
+## 3. What happens to rare shapes?
+
+Each simulation has 10,000 trajectories, six times, three common shapes
+and one rare dip. We varied noise, prevalence and the presence of 50
+scattered outliers. Each cell below averages ten independently generated
+datasets. Best F1 picks the fitted cluster with the most favorable balance
+of rare-class precision and recall after fitting. It is an optimistic
+measure because users would need to identify that cluster themselves.
+
+```{r rare, fig.height=4.7, fig.alt="At high noise the default struggles below 100 rare rows. Farthest-first recovers them but loses precision with outliers."}
+z <- aggregate(f1 ~ method + noise + rare + outliers, rare, mean)
+z$Method <- factor(z$method, levels = c("default","pilot","plusplus","farthest"),
+                   labels = c("Default", "Pilot 500", "Full k-means++", "Farthest-first"))
+z$Noise <- paste("Noise SD", z$noise)
+z$Outliers <- paste(z$outliers, "outliers")
+ggplot(z, aes(factor(rare), f1, fill = Method)) +
+  geom_col(position = "dodge", width = 0.8) +
+  facet_grid(Noise ~ Outliers) + scale_fill_manual(values = cat_palette) +
+  labs(x = "Rare rows out of 10,000", y = "Mean best F1", fill = NULL) + style
+```
+
+At high noise without outliers, the default averaged F1 of 0.002 for
+five rare rows, 0.009 for 25 and 1.000 for 100. Choosing each next
+starting center farthest from the existing centers gave 1.000 for all
+three sizes. With outliers, its five-row score fell to 0.324. As a
+diagnostic, the default uses 25 starts and selects the smallest total
+within-cluster sum of squares. Dividing a large group can improve that
+objective more than isolating a tiny one.
+
+The farthest-first experiment uses one Lloyd fit. It changes both the
+initialization and the choice among starts. We would need more varied
+rare shapes before adding it to the package. One 500-row pilot failed
+at 100 iterations. Its recorded result uses a retry at 500.
+
+## 4. How do other methods compare?
+
+All methods received identical profiles at five clusters. We standardized
+each row, retained all 1,000 assignments per fit and used the hard
+assignments returned by fuzzy methods. We compared three seeds. The
+synthetic columns show mean adjusted Rand index (ARI) against the true
+partition across ten draws per noise level. The public columns show ARI
+between separate discovery and validation fits on one matched sample of
+1,000 gene-arm pairs per study. An ARI of 1 means identical partitions.
+The two types of scores answer different questions.
+
+```{r comparison}
+methods$score <- ifelse(is.na(methods$truth_ari), methods$repeat_ari, methods$truth_ari)
+scores <- with(methods, tapply(score, list(method, dataset), mean))
+names_method <- c(tcp = "timecoursePatterns", tcseq_km = "TCseq k-means",
+                  tcseq_cm = "TCseq fuzzy", tcseq_pam = "TCseq medoids",
+                  mfuzz = "Mfuzz", ward = "Ward")
+scores <- scores[names(names_method), c("sd0.35","sd0.85","fission","jazD")]
+colnames(scores) <- c("Truth SD 0.35", "Truth SD 0.85", "Yeast", "Arabidopsis")
+knitr::kable(data.frame(Method = unname(names_method), scores, check.names = FALSE),
+             digits = 3, row.names = FALSE)
+```
+
+The two k-means implementations agreed when given the same inputs,
+seeds, starts and iteration limits. The package adds count testing,
+shared centers across arms, resampling diagnostics and projection.
+The comparison does not score the usefulness of soft memberships.
+
+### Was the medoid advantage consistent?
+
+We repeated the public comparison on ten more matched subsets per study
+at seed 42. These overlap, so the points measure sensitivity to which
+genes we sample. They are not independent biological replications.
+
+```{r paired, fig.alt="Medoids outperform k-means in nine of ten additional Arabidopsis subsets and four of ten yeast subsets."}
+q <- merge(subset(subsets, method == "tcp"), subset(subsets, method == "tcseq_pam"),
+           by = c("dataset","draw"), suffixes = c("_tcp", "_pam"))
+q$Study <- ifelse(q$dataset == "jazD", "Arabidopsis", "Fission yeast")
+ggplot(q, aes(repeat_ari_tcp, repeat_ari_pam, color = Study)) +
+  geom_abline(slope = 1, intercept = 0, color = col_accent, linetype = 2) +
+  geom_point(size = 2.8) + scale_color_manual(values = cat_palette[1:2]) +
+  labs(x = "timecoursePatterns ARI", y = "TCseq medoid ARI", color = NULL) + style
+```
+
+Points above the dashed line favor medoids. Medoids won nine of ten
+Arabidopsis comparisons and four of ten yeast comparisons. They took
+roughly ten times as long on these subsets. Timings include calls to the
+clustering functions and exclude count testing and most preprocessing.
+Jobs ran concurrently, so small speed differences are inconclusive.
+
+## Follow-up with the package interfaces
+
+The original four studies used version 0.1.0.9000. Version 0.1.0.9001
+adds a quasi-likelihood option that reproduced the six yeast comparisons
+above and matched the direct edgeR test statistics. It also includes
+three alternative ways to fit trajectories.
+
+### Which method reproduced the held-out partition?
+
+We reran the same ten 1,000-profile subsets per study using the package
+interfaces at k = 5. The table shows mean adjusted Rand index across
+paired training and held-out fits. All comparisons use hard assignments.
+
+```{r package-methods}
+actual <- load_result("package_methods")
+means <- with(actual, tapply(repeat_ari, list(method, dataset), mean))
+colnames(means) <- c("Fission yeast", "Arabidopsis")
+knitr::kable(means, digits = 3)
+```
+
+The method with the highest average agreement differed by study.
+At least one fuzzy fit failed to converge in
+`r sum(!actual$converged_100)` of 20 comparisons at 100 iterations.
+We used those results to choose 500 as the fuzzy limit. All pairs then
+converged. These overlapping subsets informed development and cannot
+independently validate that choice.
+
+### Can a distance limit discard rare profiles?
+
+Each point below averages new observations of two planted shapes at
+two noise levels, with and without added outliers. Each fit uses fresh
+training measurements. We set the optional distance limit at the upper
+whisker of training distances and include rejected rare profiles in the
+denominator. As before, scoring chooses the best cluster using the truth.
+
+```{r rare-transfer, fig.alt="Farthest-first k-medians improved recovery of five and 25 rare profiles, but k-means led at 100."}
+z <- load_result("rare_methods")
+z$Method <- ifelse(z$method == "kmeans", "K-means", "Experimental k-medians")
+z$Limit <- ifelse(z$reject, "Training distance limit", "No distance limit")
+scores <- aggregate(f1 ~ rare + Method + Limit, z, mean)
+ggplot(scores, aes(factor(rare), f1, color = Method, group = Method)) +
+  geom_line() + geom_point(size = 2.6) + facet_wrap(~ Limit) +
+  scale_color_manual(values = cat_palette[1:2]) +
+  labs(x = "Rare profiles per 10,000", y = "Mean best F1", color = NULL) + style
+```
+
+Even with about 99% coverage of planted profiles, rejection hurt the
+smallest groups. Check performance on the groups of interest alongside
+overall coverage.
+
+## Next decision
+
+Retain DESeq2 and k-means as defaults. Keep rare-shape fitting experimental.
+Before a stable release, evaluate the joint tests under null and mixed
+effects and seek independent controls with known temporal responses.

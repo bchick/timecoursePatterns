@@ -3,7 +3,16 @@
 **R package in development** · The [timecoursePatterns R package](timecoursePatterns/README.md)
 keeps DESeq2 for counts and runs independently of Snakemake and DEGreport.
 It fits a common set of trajectory shapes across arms, measures membership
-stability and can assign new profiles to an existing fit.
+stability and can assign new profiles to an existing fit. The
+[package development plan](docs/package-plan.md) covers optional edgeR
+testing, joint arm comparisons, alternative clustering methods and reports.
+
+Follow a CD8+ T-cell peak that dips on day 3 and recovers by day 8 in the
+[introductory vignette](timecoursePatterns/vignettes/t-cell-timecourse.Rmd).
+Then [compare two arms](timecoursePatterns/vignettes/multi-arm-designs.Rmd)
+or [choose and validate clusters](timecoursePatterns/vignettes/choosing-clusters.Rmd).
+Run `pixi run --locked -e fast vignette-package` to render all three guides
+with figures and results in `.pixi/vignettes/`.
 
 ```bash
 pixi run --locked -e fast demo-package
@@ -13,6 +22,12 @@ Open `results_package/demo/trajectories.pdf` and `assignments.tsv`.
 See the [benchmark guide](benchmarks/README.md) for testing other datasets.
 In a [held-out zebrafish timecourse](benchmarks/validation/README.md),
 95.4% of projectable discovery genes kept their cluster in separate embryo pools.
+For results on two more public studies and limitations of count selection
+and rare shape recovery, see the [benchmark review](benchmarks/investigations/README.md).
+
+For a paper, start with the [manuscript analysis plan](docs/manuscript-plan.md).
+It covers experimental design, validation, figure source data and a Methods
+template for recording the exact analysis.
 
 ## Original workflow
 
@@ -262,7 +277,7 @@ reproducibility record.
 - [`docs/parameters.md`](docs/parameters.md) how to choose the thresholds
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) symptoms and fixes
 - [`docs/faq.md`](docs/faq.md)
-- [`vignettes/getting-started.Rmd`](vignettes/getting-started.Rmd)
+- [Getting started with the Snakemake workflow](vignettes/getting-started.Rmd)
 
 ## Installation
 

@@ -78,8 +78,9 @@ assert_ok "paths.yaml resolves identically in Python and R" \
 group "R library"
 # ---------------------------------------------------------------------------
 assert_ok "tests/test_lib.R (guardrail unit tests)" r tests/test_lib.R
+assert_ok "benchmark tables and independent sample splits" r tests/test_investigations.R
 for f in workflow/scripts/*.R workflow/scripts/lib/*.R demo/*.R benchmarks/*.R benchmarks/lib/*.R benchmarks/validation/*.R \
-         tests/test_benchmark_integrity.R tests/test_parity.R tests/test_workflow_inputs.R; do
+         benchmarks/investigations/*.R tests/test_benchmark_integrity.R tests/test_parity.R tests/test_workflow_inputs.R; do
     [[ -e "$f" ]] || continue
     assert_ok "parses: $f" r -e "invisible(parse('$f'))"
 done
@@ -131,7 +132,7 @@ else while IFS= read -r f; do fail "AI attribution in $f"; done <<< "$ai"; fi
 group "Optional linters"
 # ---------------------------------------------------------------------------
 if "${RUN[@]}" shellcheck --version >/dev/null 2>&1; then
-    for f in tests/*.sh tests/lib/*.sh tests/helpers/*.sh workflow/envs/*.sh; do
+    for f in tests/*.sh tests/lib/*.sh tests/helpers/*.sh workflow/envs/*.sh benchmarks/investigations/*.sh; do
         [[ -e "$f" ]] || continue
         assert_ok "shellcheck $f" "${RUN[@]}" shellcheck -S warning "$f"
     done

@@ -1,16 +1,19 @@
 Package: timecoursePatterns
 Type: Package
 Title: Discover and Compare Trajectory Shapes in Replicated Time Courses
-Version: 0.1.0.9000
+Version: 0.1.0.9001
+Date: 2026-12-29
 Authors@R: person("Brent", "Chick", email = "bchick@salk.edu", role = c("aut", "cre"))
 Description: Group time courses by their standardized trajectories, describe
     centroid shapes and estimate membership stability by resampling replicates.
-    A shared partition supports comparisons across treatment arms. An optional
-    DESeq2 interface tests count data for changes over time within each arm.
+    A shared partition supports comparisons across treatment arms. Optional
+    DESeq2 and edgeR tests assess changes within arms and differences in
+    temporal responses between arms.
 License: MIT + file LICENSE
 Encoding: UTF-8
 URL: https://github.com/bchick/timecoursePatterns
 BugReports: https://github.com/bchick/timecoursePatterns/issues
 Depends: R (>= 4.1.0)
 Imports: stats, graphics, grDevices, utils
-Suggests: DESeq2, SummarizedExperiment, limma
+Suggests: DESeq2, edgeR (>= 4.4.0), cluster, SummarizedExperiment, limma, knitr, rmarkdown
+VignetteBuilder: knitr

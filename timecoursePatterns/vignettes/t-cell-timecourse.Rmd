@@ -1,0 +1,249 @@
+---
+title: "Finding a transient change in chromatin accessibility"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    number_sections: false
+    mathjax: null
+vignette: >
+  %\VignetteIndexEntry{Finding a transient change in chromatin accessibility}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      fig.width = 7, fig.height = 4, out.width = "100%",
+                      dpi = 144, error = FALSE)
+options(width = 80, digits = 3)
+```
+
+**What can we miss by comparing only the first and last samples?**
+One region in this CD8+ T-cell experiment has almost the same accessibility
+at baseline and on day 8. Follow it through all four sampling days to see
+when it changes, find other regions with a similar pattern and check how
+confidently we can group them.
+
+This example uses the raw counts distributed with **timecoursePatterns**.
+You need the Bioconductor packages **DESeq2** and **SummarizedExperiment**
+for the count analysis. All files are local. If you already have transformed
+measurements, you can run the [two-arm example](#two-arms) on its own.
+
+## Check the experimental design
+
+The example contains 5,000 ATAC-seq peaks measured in mouse CD8+ T cells
+before and after LCMV infection. The data come from
+[McDonald, Chick et al. (2023)](https://doi.org/10.1016/j.immuni.2023.05.005),
+[GEO GSE228171](https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE228171).
+The peaks were sampled to include a mix of changing, stable and low-count
+regions. Use the complete count matrix when analyzing your own experiment.
+
+```{r inputs}
+library(timecoursePatterns)
+
+folder <- system.file("extdata", package = "timecoursePatterns", mustWork = TRUE)
+dat <- read_timecourse(
+  file.path(folder, "tcell-counts.tsv.gz"),
+  file.path(folder, "tcell-samples.tsv")
+)
+dat$counts[1:3, 1:4]
+with(dat$samples, table(group, time))
+```
+
+The first column of the count file is `feature_id`. Each remaining header
+matches a unique `sample` in the sample table. The package aligns samples by
+ID. Give `time` as numbers in a common unit, here days after infection.
+An optional `group` column identifies arms. This experiment has one WT arm.
+
+**Day 8 needs care.** The earlier libraries represent unsorted CD8+ cells.
+The three day 8 libraries are sorted terminal effectors from one experiment.
+A difference at day 8 could reflect changes in cell composition or experiment
+as well as elapsed time. These libraries cannot separate those effects.
+
+## Test for a change at any time
+
+Use raw nonnegative integer counts. For each arm, `test_timecourse()` uses a
+DESeq2 likelihood ratio test to ask whether allowing a different mean at
+each time improves the fit. It also computes a blind variance-stabilizing
+transformation (VST) across libraries for comparing profiles. Keeping this
+object lets us explore several cluster counts without repeating the test.
+
+```{r test, message=FALSE}
+tested <- test_timecourse(dat$counts, dat$samples)
+tested
+```
+
+The default prefilter removes all-zero rows and rows with mean count below
+`r tested$settings$min_mean` across samples. The `r length(tested$filtered_ids)`
+excluded IDs are in `tested$filtered_ids`. Every tested peak has a row in
+`tested$statistics` for this arm.
+
+### Inspect one peak before clustering
+
+Look at `Interval_111755`, chosen because its endpoints are so similar.
+Each circle represents one library. The line joins timepoint means.
+The sample IDs explicitly connect metadata to columns of the VST matrix.
+
+```{r one-peak, fig.height=3.3, fig.alt="Replicate measurements drop on day 3 and recover by day 8."}
+peak <- "Interval_111755"
+s <- dat$samples
+y <- tested$values[peak, s$sample]
+days <- sort(unique(s$time))
+mu <- vapply(days, function(day) mean(y[s$time == day]), numeric(1))
+
+par(mar = c(4, 4, 1, 1))
+plot(s$time, y, xaxt = "n", bty = "l", pch = 1, cex = 1.3,
+     xlab = "Day after infection", ylab = "Accessibility (VST)")
+axis(1, at = days)
+lines(days, mu, type = "b", pch = 16, lwd = 2)
+```
+
+```{r one-peak-test}
+subset(tested$statistics, feature_id == peak, select = c(feature_id, padj, range))
+```
+
+The absolute difference between endpoint means is
+`r formatC(abs(mu[length(mu)] - mu[1]), digits = 5, format = "f")` VST units.
+Across all days the means span **`r round(diff(range(mu)), 2)` VST units**.
+The range measures the size of the excursion on the transformed scale.
+The adjusted p-value assesses evidence of change somewhere in the timecourse.
+It does not identify a particular pair of days.
+
+## Choose how many shapes to distinguish
+
+`cluster_dynamic()` applies two filters within each arm and fits the selected
+trajectories together. Try several values of `k` and inspect their scores.
+We use ten resamples to keep this walkthrough short.
+
+```{r candidates}
+fit <- cluster_dynamic(tested, k = 2:6, resamples = 10, seed = 42)
+with(fit$statistics, table(dynamic))
+fit$diagnostics[, c("k", "silhouette", "stability", "converged", "selected")]
+```
+
+With the defaults, **`r sum(fit$statistics$dynamic)` peaks** passed both
+filters. Their adjusted p-values were below `r fit$settings$fdr` and their
+timepoint means spanned at least `r fit$settings$min_range` VST units.
+For a fixed resolution, supply one integer, for example
+`cluster_dynamic(tested, k = 4)`. For a single analysis,
+`analyze_counts()` combines testing and clustering.
+
+- **Silhouette** measures how well a profile fits its cluster compared with
+  the closest other cluster. The highest mean silhouette selects
+  **k = `r nrow(fit$centers)`** here.
+- **Stability** measures how consistently a peak retains the same cluster
+  neighbors when whole libraries are resampled within each group and time.
+  The highest mean stability occurs at
+  **k = `r fit$diagnostics$k[which.max(fit$diagnostics$stability)]`**.
+  Broad groups can be very reproducible while merging distinct shapes.
+
+Resampling keeps normalization and feature selection fixed. It requires at
+least two independent replicates at each time in each arm. It does not
+preserve pairing of repeated measurements from the same subject. Inspect
+`fit$diagnostics` for any fallback fits and check stability over more draws
+for a final analysis.
+
+## Read the curves and check membership
+
+```{r curves, fig.height=5.5, fig.alt="Four standardized accessibility profiles with interquartile bands, including a dip followed by recovery."}
+plot(fit)
+```
+
+Each peak contributes one mean per day. The package centers each trajectory
+and divides by its own sample standard deviation. Two peaks with different
+signal levels can therefore share a shape. Lines show cluster means and
+bands show the middle half of the standardized peak values at each time.
+The bands describe variation among peaks. They are not confidence intervals.
+
+```{r membership}
+a <- fit$assignments
+i <- which(a$feature_id == peak & a$group == "WT")
+stopifnot(length(i) == 1L)
+fields <- c("feature_id", "cluster", "label", "silhouette", "margin", "stability")
+a[i, fields]
+fit$means[i, ]
+```
+
+Our example belongs to **`r a$label[i]`** along with
+`r fit$clusters$n[a$cluster[i]] - 1L` other peaks. Both day 3 measurements
+fall below every baseline and day 8 measurement, consistent with that
+label. Its stability of `r round(a$stability[i], 2)` is the mean overlap
+between its original and resampled sets of cluster neighbors (the size
+of the intersection divided by the size of the union).
+
+The row index links
+`assignments` to `means` (VST units) and `profiles` (z-scores). Use
+the pair of feature ID and group to find the right row in a multi-arm fit.
+
+Which assignments deserve a closer look? Sort by **margin**, a measure
+of how much closer the assigned center is than its nearest competitor.
+
+```{r ambiguous}
+head(a[order(a$margin), fields], 3)
+```
+
+A near-zero margin means the competing center is about as close. A negative
+silhouette means the profile is closer on average to members of another
+cluster. Check the replicate values for those peaks before treating the
+descriptive label as a biological conclusion.
+
+## Compare two arms with transformed data {#two-arms}
+
+Here is a separate, constructed example. One baseline sample is shared and
+the two arms have their own later measurements. These values are already
+transformed. `cluster_trajectories()` skips count testing and accepts signed
+and fractional values. We have only one sample per cell, so we leave
+resampling off.
+
+```{r arms}
+library(timecoursePatterns)
+
+samples <- data.frame(
+  sample = c("start", "A1", "A2", "B1", "B2"),
+  group = c("shared", "A", "A", "B", "B"),
+  time = c(0, 1, 2, 1, 2)
+)
+values <- rbind(
+  switch = c(0,  1,  2, -1, -2),
+  rise   = c(0,  1,  2,  2,  4),
+  fall   = c(0, -1, -2, -1, -1.5),
+  flat   = c(0,  0,  0,  0,  0)
+)
+colnames(values) <- samples$sample
+pooled <- cluster_trajectories(values, samples, k = 2, seed = 42)
+cmp <- compare_arms(pooled, "A", "B")
+cmp[, c("feature_id", "status_a", "status_b", "same_cluster", "profile_rms")]
+```
+
+- `switch` rises in A and falls in B. Its distance is large.
+- `rise` doubles its amplitude in B but keeps the same standardized shape.
+  Its root mean square profile distance (`profile_rms`) is zero.
+- `flat` has no variation to standardize. Its status is `constant`, and
+  its cluster comparison is missing.
+
+Cluster numbers are comparable across arms because both were fitted together.
+For a count analysis, a peak selected in only one arm stays visible as
+`not_selected` in the other. This descriptive comparison cannot establish a
+time-by-arm interaction.
+
+## Apply the fit to new measurements
+
+Supply transformed values on the same numeric time grid. Here a new profile
+rises and another remains constant. Both use the previous centers.
+
+```{r projection}
+new_samples <- data.frame(sample = c("s0", "s1", "s2"), time = 0:2)
+new_values <- rbind(candidate = c(2, 2.5, 3), unchanged = c(1, 1, 1))
+colnames(new_values) <- new_samples$sample
+pred <- predict(pooled, newdata = new_values, samples = new_samples)
+pred[, c("feature_id", "label", "status", "distance", "margin")]
+```
+
+Prediction assigns every varying profile, even one far from the reference
+centers. Check both distance and margin. For an example using independent
+replicates, see the [zebrafish validation report](https://github.com/bchick/timecoursePatterns/blob/main/benchmarks/validation/README.md).
+
+For your own counts, substitute paths to the two TSV files in
+`read_timecourse()`. Check the sample table before fitting. If you have
+batch labels or external normalization factors, see `?test_timecourse`
+for the `batch` and `size_factors` arguments.

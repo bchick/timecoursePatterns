@@ -76,8 +76,7 @@
       }
       for (j in seq_along(fits)) {
         k <- options$k[j]
-        fit <- fit_profile_kmeans(z, k, trial_seed, options$nstart, options$iter_max,
-                                  options$pilot_size)
+        fit <- .fit_method(z, k, trial_seed, options)
         fallbacks[j] <- fallbacks[j] + as.integer(fit$fallback)
         trial <- rep(NA_integer_, nrow(index))
         trial[s$valid] <- fit$cluster
@@ -107,7 +106,7 @@
 # Average squared distance to a cluster equals squared distance to its mean
 # plus its within-cluster sum of squares per member. Exclude self in a(i).
 .silhouette <- function(z, fit) {
-  d <- .distances(z, fit$centers)
+  d <- .distances(z, if (is.null(fit$means)) fit$centers else fit$means)
   d <- sweep(d, 2L, fit$withinss / fit$size, "+")
   own <- cbind(seq_len(nrow(d)), fit$cluster)
   size <- fit$size[fit$cluster]
@@ -126,8 +125,7 @@
     stop("Too few distinct varying trajectories for the requested k. Reduce k.")
   }
   fits <- lapply(options$k, function(k) {
-    fit_profile_kmeans(z, k, options$seed, options$nstart, options$iter_max,
-                       options$pilot_size)
+    .fit_method(z, k, options$seed, options)
   })
   stability <- .stability(x, design, index[ok, , drop = FALSE], fits, options)
   silhouettes <- lapply(fits, function(f) .silhouette(z, f))
@@ -160,23 +158,30 @@
   index$stability <- index$margin <- index$silhouette <- NA_real_
   index$stability[ok] <- stability$scores[, choice]
   index$silhouette[ok] <- silhouettes[[choice]]
-  index$margin[ok] <- .separation(.distances(z, fit$centers), fit$cluster)
+  index$margin[ok] <- .separation(.prototype_distances(z, fit$centers, options$method), fit$cluster)
   summary$silhouette <- as.numeric(tapply(index$silhouette, index$cluster, mean))
   summary$stability <- as.numeric(tapply(index$stability, index$cluster, mean))
   rownames(index) <- NULL
-  structure(list(assignments = index, clusters = summary, centers = centers,
+  membership <- NULL
+  if (!is.null(fit$membership)) {
+    membership <- matrix(NA_real_, nrow(index), length(ord), dimnames = list(NULL, rownames(centers)))
+    membership[ok, ] <- fit$membership[, ord, drop = FALSE]
+  }
+  structure(list(assignments = index, clusters = summary, centers = centers, membership = membership,
                  means = means, profiles = scaled$z, times = design$times,
                  diagnostics = diagnostics, settings = options),
             class = "timecourse_patterns")
 }
 
 cluster_trajectories <- function(values, samples, k = 10L, resamples = 0L,
-                                 seed = 42L, nstart = 25L, iter_max = 100L,
+                                 seed = 42L, nstart = 25L,
+                                 iter_max = if (method == "fuzzy") 500L else 100L,
                                  turn_fraction = 0.25, baseline = "shared",
-                                 selection = "silhouette", pilot_size = NULL) {
+                                 selection = "silhouette", pilot_size = NULL,
+                                 method = "kmeans") {
   design <- .design(values, samples, baseline)
   options <- .check_options(k, resamples, seed, nstart, iter_max, turn_fraction,
-                            design, selection, pilot_size)
+                            design, selection, pilot_size, method)
   values <- values[, design$samples$sample, drop = FALSE]
   index <- .all_features(values, design)
   .partition(values, design, index, options, .cell_means(values, design$cells))

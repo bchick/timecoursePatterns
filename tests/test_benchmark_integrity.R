@@ -141,6 +141,8 @@ stopifnot(
   identical(manifest_a$status, "complete"),
   nzchar(manifest_a$run_id),
   identical(manifest_a$settings$seed, 42L),
+  identical(manifest_a$settings$engine, "DESeq2"),
+  identical(manifest_a$settings$method, "kmeans"),
   identical(manifest_a$settings$k_selected, 3L),
   nzchar(manifest_a$inputs$counts$sha256),
   nzchar(manifest_a$objects$test$sha256),
@@ -251,6 +253,28 @@ stopifnot(
   grepl("did not converge", runs_warn$warnings, fixed = TRUE)
 )
 cat("PASS: pilot settings and convergence warnings recorded in runs.tsv\n")
+
+# Reproduce an alternative fit in both scopes and catch metadata drift.
+alt <- test_w
+alt$settings$engine <- "edgeR"
+alt$settings$edgeR <- "fixture"
+fit_alt <- cluster_dynamic(alt, k = 3L, method = "rare")
+run_alt <- file.path(tmp, "run_alt")
+save_validated_run(run_alt, alt, fit_alt)
+assert_ok(run_script("benchmarks/compare.R", c(run_alt, "1", "tcp")),
+          "alternative clustering method")
+runs_alt <- read.delim(file.path(run_alt, "benchmark", "runs.tsv"))
+stopifnot(all(runs_alt$tcp_method == "rare"), all(runs_alt$count_engine == "edgeR"),
+          all(runs_alt$ari_stored == 1))
+path_alt <- file.path(run_alt, "manifest.json")
+manifest_alt <- jsonlite::read_json(path_alt)
+for (field in c("method", "engine")) {
+  bad <- manifest_alt
+  bad$settings[[field]] <- "changed"
+  jsonlite::write_json(bad, path_alt, auto_unbox = TRUE, digits = NA)
+  assert_error(validate_run(run_alt), "Manifest count engine or clustering method",
+               paste("reject changed", field))
+}
 
 # ---------------------------------------------------------------------------
 # 3. Constant selected rows and explicit assignment coverage reporting.

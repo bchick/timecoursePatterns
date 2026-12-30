@@ -784,6 +784,7 @@ environments:
       - conda: https://conda.anaconda.org/bioconda/noarch/bioconductor-data-packages-20260207-hdfd78af_1.conda
       - conda: https://conda.anaconda.org/bioconda/linux-64/bioconductor-delayedarray-0.32.0-r44h3df3fcb_1.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-64/bioconductor-deseq2-1.46.0-r44he5774e6_1.tar.bz2
+      - conda: https://conda.anaconda.org/bioconda/linux-64/bioconductor-edger-4.4.0-r44h3df3fcb_0.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/noarch/bioconductor-genomeinfodb-1.42.0-r44hdfd78af_2.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/noarch/bioconductor-genomeinfodbdata-1.2.13-r44hdfd78af_0.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/linux-64/bioconductor-genomicalignments-1.42.0-r44h3df3fcb_1.tar.bz2
@@ -1134,6 +1135,7 @@ environments:
       - conda: https://conda.anaconda.org/bioconda/noarch/bioconductor-data-packages-20260207-hdfd78af_1.conda
       - conda: https://conda.anaconda.org/bioconda/osx-arm64/bioconductor-delayedarray-0.32.0-r44h1b44f6e_1.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/osx-arm64/bioconductor-deseq2-1.46.0-r44hb11b259_1.tar.bz2
+      - conda: https://conda.anaconda.org/bioconda/osx-arm64/bioconductor-edger-4.4.0-r44h1b44f6e_0.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/noarch/bioconductor-genomeinfodb-1.42.0-r44hdfd78af_2.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/noarch/bioconductor-genomeinfodbdata-1.2.13-r44hdfd78af_0.tar.bz2
       - conda: https://conda.anaconda.org/bioconda/osx-arm64/bioconductor-genomicalignments-1.42.0-r44h1b44f6e_1.tar.bz2

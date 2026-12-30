@@ -1,0 +1,249 @@
+---
+title: "Comparing two arms with a shared baseline"
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    mathjax: null
+vignette: >
+  %\VignetteIndexEntry{Comparing two arms with a shared baseline}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(collapse = TRUE, comment = "#>", fig.align = "center",
+                      out.width = "100%", dpi = 144, error = FALSE)
+options(width = 80, digits = 3)
+```
+
+**Does the same gene follow different trajectories after two treatments?**
+Suppose we collect three independent baseline libraries, then measure
+separate groups A and B at hours 1 and 4. We want to distinguish genes
+that rise under both treatments from genes that rise under A and fall
+under B. We also need to recognize when one arm lacks enough evidence
+to assign a shape.
+
+This example simulates counts so we know which behavior to look for.
+It uses **DESeq2**, **SummarizedExperiment**, **limma**, **edgeR** and **cluster**. All code runs
+offline. For your own experiment, replace the first two chunks with
+`read_timecourse()` and use its `samples` and `counts` components.
+
+## Count each library once
+
+```{r design}
+library(timecoursePatterns)
+samples <- data.frame(
+  sample = sprintf("s%02d", 1:15),
+  group = rep(c("shared", "A", "A", "B", "B"), each = 3),
+  time = rep(c(0, 1, 4, 1, 4), each = 3),
+  batch = rep(c("X", "Y", "Z"), 5)
+)
+with(samples, table(group, time))
+with(samples, table(interaction(group, time, drop = TRUE), batch))
+```
+
+Each library is a column in the count matrix. The three `shared` columns
+supply hour 0 to both arms. Copying those columns into A and B would count
+each library twice in the global transformation. During resampling the
+package draws the baseline once and reuses that draw for both arms.
+
+- **Separate baselines.** If each arm has its own hour 0 libraries, use
+  the actual arm names at hour 0 and omit `shared`.
+- **Missing baseline.** If only A was sampled before treatment, do not
+  relabel A as shared. Restrict the comparison to a scientifically relevant
+  common grid of at least three times, or fit the arms separately. Cluster
+  IDs from separate fits have no common meaning.
+- **Pairing.** Here each replicate is independent. The batch letters refer
+  to processing runs. Resampling does not preserve repeated measurements
+  from the same individual.
+
+## Generate counts with known responses
+
+The matrix below gives each gene a direction in each arm. The first 40
+rise together, the next 40 fall together, 40 switch direction and 40
+change only in A. The remaining genes have constant expected abundance
+within each batch. Random sampling makes individual measurements noisy.
+
+```{r counts}
+set.seed(814)
+n <- 600
+direction <- cbind(
+  A = rep(c(1, -1, 1, 1, 0), c(40, 40, 40, 40, 440)),
+  B = rep(c(1, -1, -1, 0), c(40, 40, 40, 480))
+)
+base <- runif(n, 100, 500)
+batch_shift <- rnorm(n, sd = 0.3)
+counts <- vapply(seq_len(nrow(samples)), function(j) {
+  s <- samples[j, ]
+  effect <- if (s$time == 0) 0 else direction[, s$group] * sqrt(s$time)
+  mu <- base * 2^(effect + batch_shift * (s$batch == "Z"))
+  rnbinom(n, mu = mu, size = 1 / (0.04 + 2 / base))
+}, numeric(n))
+dimnames(counts) <- list(sprintf("gene%03d", seq_len(n)), samples$sample)
+```
+
+## Test within arms, then fit common centers
+
+Each processing batch includes every observed group and time combination.
+The count model can therefore estimate a batch effect separately from the
+time effect in each arm. If all late samples ran in a new batch and no
+earlier samples ran there, these effects would be confounded.
+
+```{r fit, message=FALSE}
+check_design(samples, counts, batch = "batch", resamples = 10)
+tested <- test_timecourse(counts, samples, batch = "batch")
+fit <- cluster_dynamic(tested, k = 2, resamples = 10, seed = 42)
+with(fit$statistics, table(group, dynamic))
+fit$clusters[, c("cluster", "label", "n", "stability")]
+```
+
+Each arm has its own likelihood ratio test of time adjusting for batch.
+For clustering, limma adjusts the globally transformed values while
+preserving the means modeled by the group and time combinations. If you
+already have transformed measurements, supply them directly to
+`cluster_trajectories()`. That path skips both the tests and batch adjustment.
+
+We chose two centers in advance to separate rising and falling profiles.
+Every selected gene contributes a row for each arm in which it passed both
+filters. An arm with more selected genes has more influence on the centers.
+The ten resamples illustrate the calculation with selection held fixed.
+
+## Follow the same gene through both arms
+
+```{r compare}
+cmp <- compare_arms(fit, "A", "B")
+with(cmp, table(status_a, status_b))
+ids <- c("gene001", "gene081", "gene121")
+rows <- match(ids, cmp$feature_id)
+stopifnot(!anyNA(rows))
+cmp[rows, c("feature_id", "status_a", "status_b", "cluster_a", "cluster_b")]
+cmp[rows, c("feature_id", "same_cluster", "profile_rms")]
+```
+
+`profile_rms` measures the root mean square distance between standardized
+timepoint means. A value near zero indicates similar shapes, even when the
+absolute amounts differ. Plot the transformed measurements to check the
+original scale of the response. Here points are libraries and lines join
+means. The two lines share exactly the same starting measurements.
+
+```{r inspect, fig.width=7, fig.height=3.1, fig.alt="Three example genes show a shared rise, opposite changes and a rise mainly in A."}
+par(mfrow = c(1, 3), mar = c(3.5, 3.5, 2, 0.5), mgp = c(2, 0.6, 0))
+for (id in ids) {
+  plot_feature(tested, id, xlab = "Hour", ylab = "Adjusted VST")
+}
+```
+
+**Circles and solid lines show A. Squares and dashed lines show B.**
+The symbols coincide at baseline.
+
+- `gene001` illustrates similar shapes despite measurement noise.
+- `gene081` rises in A and falls in B. Its two assignments come from the
+  same fit, so you can compare their cluster numbers directly.
+- `gene121` was simulated to change only in A. Inspect the tests before
+  interpreting a missing comparison.
+
+```{r inspect-tests}
+subset(fit$statistics, feature_id == "gene121",
+       select = c(group, padj, range, dynamic))
+```
+
+`not_selected` means a row failed at least one selection rule. Its
+distance and cluster agreement are missing. Genes passing neither arm
+are absent from `cmp`. A constant transformed trajectory has a different
+status, `constant`, because it cannot be standardized.
+
+## Summarize only comparable shapes
+
+```{r summarize}
+both <- subset(cmp, !is.na(same_cluster))
+with(both, table(cluster_a, cluster_b))
+c(comparable = nrow(both), selected_in_either = nrow(cmp),
+  different_cluster = sum(!both$same_cluster))
+```
+
+Report how many genes were comparable alongside the number that changed
+clusters. This describes trajectories among selected genes. A difference
+in significance or cluster assignment alone cannot establish a
+treatment-by-time interaction. That question requires a joint model with
+a contrast appropriate to the baseline design.
+
+## Test for different responses
+
+For this example we choose the edgeR quasi-likelihood F test for the
+joint question. The default is a DESeq2 likelihood ratio test. Specify
+the engine in advance. Both use DESeq2 size factors, and either can also
+be used for within-arm testing by setting `engine` in `test_timecourse()`.
+
+```{r interaction, message=FALSE}
+check_design(samples, counts, batch = "batch", mode = "interaction")$residual_df
+joint <- test_interaction(counts, samples, batch = "batch", engine = "edgeR")
+joint$statistics[match(ids, joint$statistics$feature_id), ]
+```
+
+We test the entire prefiltered matrix, including genes missed by the
+within-arm screen. With this shared start the null allows a time effect
+common to both arms. The alternative allows different means in A and B
+at hours 1 and 4. Each baseline library appears once. Separate baselines
+would allow a persistent difference between arms under the null and test
+the additional arm by time terms. A small adjusted p-value alone cannot
+tell us which time drove the result. Inspect the replicate plots above.
+
+## Check sensitivity to the clustering method
+
+Keep the selected profiles fixed. PAM uses observed representatives and
+requires quadratic memory. Fuzzy c-means gives each profile a weight
+for each center. We compare partitions by feature and group, allowing
+the cluster numbers to differ across fits.
+
+```{r methods}
+medoids <- cluster_dynamic(tested, k = 2, method = "medoids")
+soft <- cluster_dynamic(tested, k = 2, method = "fuzzy")
+compare_patterns(fit, medoids)$adjusted_rand
+compare_patterns(fit, soft)$counts
+head(cbind(soft$assignments[c("feature_id", "group")], soft$membership))
+```
+
+Weights describe similarity. Resampling stability answers a different
+question about reproducibility. The experimental `method = "rare"`
+uses farthest-first k-medians and can pick up isolated outliers.
+Check small clusters against independent observations before interpreting them.
+
+## Decide when to leave a projection unassigned
+
+A new matrix must have comparable transformations and the same time
+grid. Here we illustrate a distance limit using the upper whisker of
+training distances. For this demonstration the same data are projected
+back onto the centers. This cannot estimate accuracy on future samples.
+
+```{r projection}
+train <- predict(fit, tested$values, samples)
+selected <- fit$statistics$dynamic
+stopifnot(identical(train[c("feature_id", "group")],
+                    fit$statistics[c("feature_id", "group")]))
+limit <- boxplot.stats(train$distance[selected])$stats[5]
+projected <- predict(fit, tested$values, samples, max_distance = limit)
+table(projected$status, projected$reason, useNA = "ifany")
+```
+
+To reject near ties as well, set `min_margin`. Validate limits on separate
+data and report coverage. Projection alone cannot establish that a gene
+changes over time.
+
+## Interpret a set and save a report
+
+Here the sets come from the simulation. Use independently defined sets
+in real analyses. The background includes all prefiltered genes, so
+overlap reflects both selection and clustering. To focus on partitioning
+among discoveries, use an arm's assigned IDs as its universe.
+
+```{r report}
+sets <- list(shared_rise = rownames(counts)[1:40], opposite = rownames(counts)[81:120])
+overlap <- enrich_patterns(fit, sets, universe = rownames(tested$values))
+overlap[c("group", "cluster", "set", "overlap", "expected", "padj")]
+file <- tempfile(fileext = ".html")
+report_patterns(fit, file, title = "Responses in A and B")
+stopifnot(file.exists(file))
+```
+
+Use a permanent path to keep the HTML summary. The report covers the
+supplied clustering fit. Save the separate joint test results alongside it.
